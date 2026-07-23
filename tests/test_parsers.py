@@ -82,3 +82,136 @@ def test_resource_generic_error_message_does_not_contain_exception_text(monkeypa
     assert error_diags, "Expected at least one Error diagnostic from catch-all"
     for d in error_diags:
         assert "secret" not in d.message, f"Exception detail leaked into message: {d.message!r}"
+
+
+# ---------------------------------------------------------------------------
+# NETWORK blocks and pragmas preceding block/network keywords
+#
+# TIA Portal wraps every exported code body in NETWORK ... END_NETWORK and
+# precedes both the file's block declaration and each NETWORK with a
+# pragma, e.g.:
+#   { S7_EditorMode := 'SCL'; S7_Optimized := 'TRUE' }
+#   FUNCTION_BLOCK "Name"
+#       ...
+#       { S7_Language := 'SCL' }
+#       NETWORK
+#           ...
+#       END_NETWORK
+#   END_FUNCTION_BLOCK
+# Neither the leading pragma nor NETWORK/END_NETWORK were previously
+# represented in the grammar, so real exported files never parsed cleanly.
+# ---------------------------------------------------------------------------
+
+_SCL_URI = "file:///test/network.scl"
+
+
+def test_leading_pragma_before_function_block_parses():
+    """A pragma preceding FUNCTION_BLOCK at the top of the file is not a syntax error."""
+    source = """\
+{ S7_EditorMode := 'SCL'; S7_Optimized := 'TRUE'; S7_Version := '0.1' }
+FUNCTION_BLOCK "TestFB"
+VAR
+    Speed : INT;
+END_VAR
+    #Speed := 1;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert len(doc.blocks) == 1
+    assert doc.blocks[0].name == "TestFB"
+
+
+def test_leading_pragma_before_data_block_parses():
+    """A pragma preceding DATA_BLOCK at the top of the file is not a syntax error."""
+    source = """\
+{ S7_Optimized := 'TRUE'; S7_StandardRetain := 'FALSE' }
+DATA_BLOCK "TestDB"
+VAR
+    Speed : INT;
+END_VAR
+END_DATA_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert len(doc.blocks) == 1
+    assert doc.blocks[0].name == "TestDB"
+
+
+def test_network_block_parses():
+    """A bare NETWORK ... END_NETWORK wrapping statements is not a syntax error."""
+    source = """\
+FUNCTION_BLOCK "TestFB"
+VAR
+    Speed : INT;
+END_VAR
+    NETWORK
+        #Speed := 1;
+    END_NETWORK
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert len(doc.blocks) == 1
+
+
+def test_network_with_leading_pragma_parses():
+    """A pragma preceding NETWORK inside a code body is not a syntax error."""
+    source = """\
+FUNCTION_BLOCK "TestFB"
+VAR
+    Speed : INT;
+END_VAR
+    { S7_Language := 'SCL' }
+    NETWORK
+        #Speed := 1;
+    END_NETWORK
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert len(doc.blocks) == 1
+
+
+def test_network_containing_region_parses():
+    """NETWORK and REGION nest correctly, matching real exported code shape."""
+    source = """\
+FUNCTION_BLOCK "TestFB"
+VAR
+    Speed : INT;
+END_VAR
+    NETWORK
+        REGION Some Title
+            #Speed := 1;
+        END_REGION
+    END_NETWORK
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+
+
+def test_full_export_shape_parses_without_diagnostics():
+    """The complete real-world shape (header pragma, NETWORK with its own
+    pragma, REGION, #-prefixed variable access) parses with zero diagnostics
+    end to end, matching an actual TIA Portal export."""
+    source = """\
+{ S7_EditorMode := 'SCL'; S7_Optimized := 'TRUE'; S7_Version := '0.1' }
+FUNCTION_BLOCK "TestFB"
+    VAR
+        Speed : INT;
+    END_VAR
+
+    { S7_Language := 'SCL' }
+    NETWORK
+        REGION Init
+            #Speed := 1;
+        END_REGION
+    END_NETWORK
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert len(doc.blocks) == 1
+    assert doc.blocks[0].name == "TestFB"
+    assert doc.blocks[0].var_sections[0].declarations[0].name == "Speed"

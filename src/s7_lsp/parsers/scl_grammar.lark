@@ -15,18 +15,22 @@ start: compilation_unit*
 
 // ─── Block Declarations ──────────────────────────────────────
 
-function_block: "FUNCTION_BLOCK"i name_ref ATTRIBUTE? version? var_section* code_body "END_FUNCTION_BLOCK"i
+// ATTRIBUTE? before the keyword covers the file-header pragma TIA Portal
+// writes ahead of every exported block, e.g.:
+//   { S7_EditorMode := 'SCL'; S7_Optimized := 'TRUE' }
+//   FUNCTION_BLOCK "Name"
+function_block: ATTRIBUTE? "FUNCTION_BLOCK"i name_ref ATTRIBUTE? version? var_section* code_body "END_FUNCTION_BLOCK"i
 
-function_decl: "FUNCTION"i name_ref ":" type_ref ATTRIBUTE? version? var_section* code_body "END_FUNCTION"i
+function_decl: ATTRIBUTE? "FUNCTION"i name_ref ":" type_ref ATTRIBUTE? version? var_section* code_body "END_FUNCTION"i
 
 // Void function — no return type
-             | "FUNCTION"i name_ref ":" "VOID"i ATTRIBUTE? version? var_section* code_body "END_FUNCTION"i
+             | ATTRIBUTE? "FUNCTION"i name_ref ":" "VOID"i ATTRIBUTE? version? var_section* code_body "END_FUNCTION"i
 
-organization_block: "ORGANIZATION_BLOCK"i name_ref ATTRIBUTE? version? var_section* code_body "END_ORGANIZATION_BLOCK"i
+organization_block: ATTRIBUTE? "ORGANIZATION_BLOCK"i name_ref ATTRIBUTE? version? var_section* code_body "END_ORGANIZATION_BLOCK"i
 
-data_block: "DATA_BLOCK"i name_ref ATTRIBUTE? db_type_spec? version? var_section* db_body "END_DATA_BLOCK"i
+data_block: ATTRIBUTE? "DATA_BLOCK"i name_ref ATTRIBUTE? db_type_spec? version? var_section* db_body "END_DATA_BLOCK"i
 
-type_decl: "TYPE"i name_ref ATTRIBUTE? version? struct_decl ";"? "END_TYPE"i
+type_decl: ATTRIBUTE? "TYPE"i name_ref ATTRIBUTE? version? struct_decl ";"? "END_TYPE"i
 
 // DB can be typed: DATA_BLOCK "MyDB" "MyUDT" or DATA_BLOCK "MyDB" "MyFB"
 db_type_spec: name_ref
@@ -101,6 +105,7 @@ db_assign: variable_ref ":=" expr ";"
      | while_stmt
      | repeat_stmt
      | region_block
+     | network_block
      | return_stmt ";"
      | exit_stmt ";"
      | continue_stmt ";"
@@ -136,6 +141,15 @@ exit_stmt: "EXIT"i
 continue_stmt: "CONTINUE"i
 
 region_block: "REGION"i REGION_TITLE? stmt_list "END_REGION"i
+
+// Classic network view segment. TIA Portal wraps every exported code body
+// in at least one NETWORK ... END_NETWORK, optionally preceded by a
+// per-network pragma, e.g.:
+//   { S7_Language := 'SCL' }
+//   NETWORK
+//       <statements>
+//   END_NETWORK
+network_block: ATTRIBUTE? "NETWORK"i stmt_list "END_NETWORK"i
 
 
 // ─── Expressions (precedence low → high) ─────────────────────
