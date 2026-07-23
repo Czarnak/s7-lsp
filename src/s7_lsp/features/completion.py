@@ -218,7 +218,7 @@ def _keyword_completions(source: str, current_line: int) -> list[lsp.CompletionI
 # ---------------------------------------------------------------------------
 
 _ASSIGNED_PARAM_RE = re.compile(
-    r"\b([A-Za-z_][A-Za-z0-9_]*)\s*(?::=|=>)",
+    r"\b([A-Za-z_]\w*)\s*(?::=|=>)",
 )
 
 

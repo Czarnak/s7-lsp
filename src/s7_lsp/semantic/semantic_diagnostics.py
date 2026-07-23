@@ -26,10 +26,12 @@ from s7_lsp.semantic.symbol_table import SymbolTable
 from s7_lsp.semantic.type_checker import is_builtin_type
 
 # Pattern to match #identifier usage in SCL source bodies.
-_HASH_IDENT_RE = re.compile(r"#([A-Za-z_][A-Za-z0-9_]*)")
+# \w is Unicode-aware, matching SCL identifiers containing German umlauts
+# (ä/ö/ü/ß), which TIA Portal permits and are common in real exported code.
+_HASH_IDENT_RE = re.compile(r"#([A-Za-z_]\w*)")
 
 # Pattern to match assignment to a hash-prefixed variable: #varName :=
-_HASH_ASSIGN_RE = re.compile(r"#([A-Za-z_][A-Za-z0-9_]*)\s*:=")
+_HASH_ASSIGN_RE = re.compile(r"#([A-Za-z_]\w*)\s*:=")
 
 # Type names that are compound/structural and should be skipped for UDT checks.
 _SKIP_TYPE_PREFIXES = ("ARRAY", "STRUCT")
