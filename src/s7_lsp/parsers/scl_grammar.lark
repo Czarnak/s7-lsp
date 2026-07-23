@@ -28,7 +28,9 @@ function_decl: ATTRIBUTE? "FUNCTION"i name_ref ":" type_ref ATTRIBUTE? version? 
 
 organization_block: ATTRIBUTE? "ORGANIZATION_BLOCK"i name_ref ATTRIBUTE? version? var_section* code_body "END_ORGANIZATION_BLOCK"i
 
-data_block: ATTRIBUTE? "DATA_BLOCK"i name_ref ATTRIBUTE? db_type_spec? version? var_section* db_body "END_DATA_BLOCK"i
+// DB type spec may be juxtaposed (DATA_BLOCK "Name" "Type") or colon-separated
+// (DATA_BLOCK "Name" : "Type") — both occur in real exports.
+data_block: ATTRIBUTE? "DATA_BLOCK"i name_ref ATTRIBUTE? ":"? db_type_spec? version? var_section* db_body "END_DATA_BLOCK"i
 
 type_decl: ATTRIBUTE? "TYPE"i name_ref ATTRIBUTE? version? struct_decl ";"? "END_TYPE"i
 
@@ -40,7 +42,9 @@ version: "VERSION"i ":" VERSION_NUM
 
 // ─── Variable Sections ───────────────────────────────────────
 
-var_section: var_keyword ATTRIBUTE? constant_flag? retain_flag? var_decl* "END_VAR"i
+// DB_SPECIFIC marks VAR_INPUT parameters that are stored per-instance-DB
+// rather than passed by the caller (e.g. VAR_INPUT DB_SPECIFIC).
+var_section: var_keyword db_specific_flag? ATTRIBUTE? constant_flag? retain_flag? var_decl* "END_VAR"i
 
 var_keyword: "VAR_INPUT"i   -> var_input
            | "VAR_OUTPUT"i  -> var_output
@@ -52,13 +56,23 @@ var_keyword: "VAR_INPUT"i   -> var_input
 
 constant_flag: "CONSTANT"i
 retain_flag: "RETAIN"i
+db_specific_flag: "DB_SPECIFIC"i
 
 var_decl: ATTRIBUTE? ident_list ":" type_ref var_init? ";"
-        | ATTRIBUTE? ident_list ":" struct_decl ";"
 
-ident_list: IDENT ("," IDENT)*
+// A quoted name (e.g. "1_PLC") is required whenever the identifier would
+// otherwise be invalid unquoted, e.g. starting with a digit.
+ident_list: (IDENT | QUOTED_IDENT) ("," (IDENT | QUOTED_IDENT))*
 
+// Struct-typed variables may default-initialize their fields with a
+// parenthesized named-value list, e.g.
+// "statConParam : TCON_IP_v4 := (ConnectionType := 19, LocalPort := 123);"
 var_init: ":=" expr
+        | ":=" struct_literal
+
+struct_literal: "(" struct_field_init ("," struct_field_init)* ")"
+
+struct_field_init: (IDENT | QUOTED_IDENT) ":=" expr
 
 
 // ─── Type References ─────────────────────────────────────────
@@ -67,6 +81,11 @@ var_init: ":=" expr
          | array_type
          | string_type
          | name_ref
+         | qualified_type_ref
+         | struct_decl
+
+// Dotted type reference, e.g. "_.Button" for a type nested under a namespace.
+qualified_type_ref: name_ref ("." member)+
 
 builtin_type: BUILTIN_TYPE
 
@@ -78,7 +97,7 @@ array_range: expr ".." expr
 // STRING[254] or STRING
 string_type: STRING_TYPE_KW ("[" expr "]")?
 
-struct_decl: "STRUCT"i var_decl* "END_STRUCT"i
+struct_decl: "STRUCT"i ATTRIBUTE? var_decl* "END_STRUCT"i
 
 
 // ─── Code Body (FB, FC, OB) ─────────────────────────────────
@@ -91,10 +110,14 @@ stmt_list: stmt*
 
 // ─── DB Body ─────────────────────────────────────────────────
 
-db_body: "BEGIN"i db_assign*
-       |
+// "BEGIN" is optional — many real exports (e.g. array-initialized DBs)
+// list db_assign lines directly after the VAR sections with no BEGIN. A
+// pragma may also appear standalone between db_assign lines.
+db_body: "BEGIN"i? (db_assign | ATTRIBUTE)*
 
-db_assign: variable_ref ":=" expr ";"
+// LHS uses expr (not just variable_ref) so array-indexed initial values
+// like "Freq[0] := 8;" are accepted, mirroring simple_stmt's assignment.
+db_assign: expr ":=" expr ";"
 
 
 // ─── Statements ──────────────────────────────────────────────
@@ -110,9 +133,13 @@ db_assign: variable_ref ":=" expr ";"
      | exit_stmt ";"
      | continue_stmt ";"
      | simple_stmt ";"
+     | ";"
+     | ATTRIBUTE
 
-// Assignment or function call — both start with a variable/expression
-simple_stmt: expr ASSIGN_OP expr     -> assignment
+// Assignment or function call — both start with a variable/expression.
+// Assignments may chain multiple targets to the same value, e.g.
+// "a := b := c := FALSE;" (sets a, b, and c all to FALSE).
+simple_stmt: expr (ASSIGN_OP expr)+  -> assignment
            | expr                    -> expr_stmt
 
 if_stmt: "IF"i expr "THEN"i stmt_list elsif_clause* else_clause? "END_IF"i ";"?
@@ -128,7 +155,9 @@ case_branch: case_label ("," case_label)* ":" stmt_list
 ?case_label: expr
            | expr ".." expr  -> case_range
 
-for_stmt: "FOR"i IDENT ":=" expr "TO"i expr ("BY"i expr)? "DO"i stmt_list "END_FOR"i ";"?
+// Loop counter is usually a plain IDENT but real exports also use a local
+// (#-prefixed) variable, e.g. "FOR #i := 0 TO 3 DO".
+for_stmt: "FOR"i (IDENT | HASH_IDENT) ":=" expr "TO"i expr ("BY"i expr)? "DO"i stmt_list "END_FOR"i ";"?
 
 while_stmt: "WHILE"i expr "DO"i stmt_list "END_WHILE"i ";"?
 
@@ -140,7 +169,10 @@ exit_stmt: "EXIT"i
 
 continue_stmt: "CONTINUE"i
 
-region_block: "REGION"i REGION_TITLE? stmt_list "END_REGION"i
+// TIA Portal sometimes re-echoes the title after END_REGION too, e.g.
+// "REGION Foo ... END_REGION Foo". A pragma may also appear as the first
+// thing inside the region body, before any real statement.
+region_block: "REGION"i REGION_TITLE? ATTRIBUTE? stmt_list "END_REGION"i REGION_TITLE?
 
 // Classic network view segment. TIA Portal wraps every exported code body
 // in at least one NETWORK ... END_NETWORK, optionally preceded by a
@@ -197,7 +229,10 @@ network_block: ATTRIBUTE? "NETWORK"i stmt_list "END_NETWORK"i
              | postfix_expr "[" expr_list "]" -> array_access
              | postfix_expr "(" arg_list ")" -> func_call
 
-member: IDENT | QUOTED_IDENT
+// Bit-select access on a WORD/DWORD/etc. tag, e.g. "myWord.%X0"
+// HASH_IDENT / "#" QUOTED_IDENT cover member access like ".#Delete" and
+// ".#"1"" seen in real exports.
+member: IDENT | QUOTED_IDENT | BIT_ACCESS | HASH_IDENT | "#" QUOTED_IDENT
 
 expr_list: expr ("," expr)*
 
@@ -216,9 +251,13 @@ param_name: IDENT | QUOTED_IDENT
 ?atom: variable_ref
      | literal
      | "(" expr ")"          -> paren_expr
+     // Empty-parens default initializer, e.g. "Field := ();"
+     | "(" ")"                -> empty_paren
 
-// Variable reference: #local, "GlobalDB", plain ident
+// Variable reference: #local, #"quoted local" (needed when the name isn't a
+// valid bare identifier, e.g. starts with a digit), "GlobalDB", plain ident
 ?variable_ref: HASH_IDENT    -> local_var
+             | "#" QUOTED_IDENT -> local_var_quoted
              | QUOTED_IDENT   -> global_ref
              | IDENT          -> ident_ref
 
@@ -264,18 +303,24 @@ BUILTIN_TYPE.4: /(?i)\b(?:BOOL|SINT|USINT|UINT|UDINT|LINT|ULINT|LREAL|DINT|REAL|
 
 STRING_TYPE_KW.4: /(?i)\b(?:WSTRING|STRING)\b/
 
-HASH_IDENT: /#[A-Za-z_]\w*/
+// [^\W\d] is Unicode-aware: any letter or underscore, excluding digits — so
+// identifiers may both start with and contain umlauts (ä/ö/ü/ß), which TIA
+// Portal permits.
+HASH_IDENT: /#[^\W\d]\w*/
 QUOTED_IDENT: /"[^"]+"/
-IDENT: /[A-Za-z_]\w*/
+IDENT: /[^\W\d]\w*/
 
 // ─── Numeric Literals ────────────────────────────────────────
 
-// Typed integer: INT#123, WORD#16#FF, BYTE#2#11001100
-TYPED_INT.3: /(?i)(?:SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT|BYTE|WORD|DWORD|LWORD)#(?:(?:16#[0-9A-Fa-f_]+)|(?:8#[0-7_]+)|(?:2#[01_]+)|(?:[+-]?\d[\d_]*))/
+// Typed integer: INT#123, WORD#16#FF, BYTE#2#11001100, W#16#0 (short form)
+TYPED_INT.3: /(?i)(?:SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT|BYTE|WORD|DWORD|LWORD|W)#(?:(?:16#[0-9A-Fa-f_]+)|(?:8#[0-7_]+)|(?:2#[01_]+)|(?:[+-]?\d[\d_]*))/
 
-// Time literals: T#5s, LT#1h30m500ms, TIME#-5d3h, LTIME#100us
+// Time literals: T#5s, LT#1h30m500ms, TIME#-5d3h, LTIME#100us, T#1.5s
 // Single regex to avoid lark (?i) flag issues when combining alternatives
-TIME_LITERAL.3: /(?i)(?:LTIME#|LT#|TIME#|T#)[+-]?(?:\d[\d_]*(?:ms|us|ns|[dhms]))+/
+TIME_LITERAL.3: /(?i)(?:LTIME#|LT#|TIME#|T#)[+-]?(?:\d[\d_]*(?:\.\d[\d_]*)?(?:ms|us|ns|[dhms]))+/
+
+// Bit-select access, e.g. "myWord.%X0" — index of a WORD/DWORD/etc.
+BIT_ACCESS: /%X\d+/
 
 // Date: D#2024-01-15, DATE#2024-01-15
 DATE_LITERAL.3: /(?i)(?:LDATE#|LD#|DATE#|D#)\d{4}-\d{2}-\d{2}/
@@ -283,8 +328,8 @@ DATE_LITERAL.3: /(?i)(?:LDATE#|LD#|DATE#|D#)\d{4}-\d{2}-\d{2}/
 // Time of day: TOD#12:30:00.0, LTOD#08:00:00
 TOD_LITERAL.3: /(?i)(?:LTIME_OF_DAY#|LTOD#|TIME_OF_DAY#|TOD#)\d{2}:\d{2}:\d{2}(?:\.\d+)?/
 
-// Date and time: DT#2024-01-15-12:30:00.0
-DT_LITERAL.3: /(?i)(?:LDATE_AND_TIME#|LDT#|DATE_AND_TIME#|DT#)\d{4}-\d{2}-\d{2}-\d{2}:\d{2}:\d{2}(?:\.\d+)?/
+// Date and time: DT#2024-01-15-12:30:00.0, DTL#1990-01-01-00:00:00
+DT_LITERAL.3: /(?i)(?:LDATE_AND_TIME#|LDT#|DATE_AND_TIME#|DTL#|DT#)\d{4}-\d{2}-\d{2}-\d{2}:\d{2}:\d{2}(?:\.\d+)?/
 
 // Hex: 16#FF, 16#DEAD_BEEF
 HEX_INT.2: /16#[0-9A-Fa-f_]+/

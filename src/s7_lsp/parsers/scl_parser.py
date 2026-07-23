@@ -300,7 +300,11 @@ def _extract_single_var_decl(node: Tree, section_kind: VarSectionKind) -> list[V
                 attribute = str(child)
         elif isinstance(child, Tree):
             if child.data == "ident_list":
-                names = [str(t) for t in child.children if isinstance(t, Token)]
+                names = [
+                    str(t).strip('"') if str(t).startswith('"') else str(t)
+                    for t in child.children
+                    if isinstance(t, Token)
+                ]
             elif child.data in ("builtin_type", "string_type", "array_type", "struct_decl"):
                 type_name = _type_to_string(child)
             elif child.data in ("quoted_name", "plain_name"):
