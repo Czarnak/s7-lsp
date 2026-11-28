@@ -818,6 +818,39 @@ END_FUNCTION_BLOCK
     assert "Speed" in labels, "Unassigned 'Speed' should still appear"
 
 
+def test_already_assigned_param_with_umlaut_excluded():
+    """An already-assigned parameter whose name contains a German umlaut must
+    still be recognized and excluded (regression test: the assigned-param
+    regex previously used an ASCII-only character class, truncating the match
+    right before the umlaut and failing to detect the assignment)."""
+    callee_source = """\
+FUNCTION_BLOCK "MotorFB"
+VAR_INPUT
+    Drehzahl : INT;
+    Ballenlänge : REAL;
+END_VAR
+
+END_FUNCTION_BLOCK
+"""
+    caller_source = """\
+FUNCTION_BLOCK "CallerFB"
+VAR_INPUT
+    Enable : BOOL;
+END_VAR
+
+    "MotorFB"(Ballenlänge := 1.0,
+END_FUNCTION_BLOCK
+"""
+    st = _make_two_doc_symbol_table(callee_source, _CALLEE_URI, caller_source, _CALLER_URI)
+    doc = _make_doc_with_uri(caller_source, _CALLER_URI)
+    line_text = '    "MotorFB"(Ballenlänge := 1.0, '
+    char = len(line_text)
+    result = get_completions(doc, _position(5, char), caller_source, st)
+    labels = _labels(result.items)
+    assert "Ballenlänge" not in labels, "Already-assigned 'Ballenlänge' should not appear"
+    assert "Drehzahl" in labels, "Unassigned 'Drehzahl' should still appear"
+
+
 def test_named_param_completions_helper_direct():
     """_named_param_completions() returns correct items directly."""
     st = _make_two_doc_symbol_table(_CALLEE_SOURCE, _CALLEE_URI, _CALL_SOURCE, _CALLER_URI)

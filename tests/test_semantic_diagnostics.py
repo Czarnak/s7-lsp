@@ -362,6 +362,31 @@ END_FUNCTION_BLOCK
         error_diags = [d for d in diags if d.severity == 1 and "Undeclared variable" in d.message]
         assert not error_diags
 
+    def test_declared_hash_var_with_umlaut_no_error(self, empty_symbol_table: SymbolTable) -> None:
+        """A declared #variable whose name contains a German umlaut produces no
+        undeclared error. TIA Portal permits umlauts (ä/ö/ü/ß) in identifiers,
+        and real exported SCL code uses them routinely."""
+        source = """\
+FUNCTION_BLOCK "TestFB"
+VAR
+    Ballenlänge : REAL;
+    Lagerbrücke_Position : REAL;
+END_VAR
+    #Ballenlänge := 1.0;
+    #Lagerbrücke_Position := 2.0;
+END_FUNCTION_BLOCK
+"""
+        doc = parse_scl(source, _TEST_URI)
+        if doc.diagnostics:
+            pytest.skip("Parser produced errors; cannot test semantic check")
+
+        st = SymbolTable()
+        st.add_from_document(_TEST_URI, doc.blocks)
+        diags = get_semantic_diagnostics(doc, st)
+
+        error_diags = [d for d in diags if d.severity == 1 and "Undeclared variable" in d.message]
+        assert not error_diags
+
     def test_undeclared_var_error_severity(self, empty_symbol_table: SymbolTable) -> None:
         """Undeclared variable usage is reported as Error (severity 1), not Warning."""
         source = """\
