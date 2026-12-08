@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Language Server Protocol implementation for Siemens S7 PLC languages (SCL/STL)"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 authors = [{ name = "Czarnak" }]
 keywords = ["lsp", "siemens", "scl", "plc", "s7", "language-server"]
 classifiers = [
@@ -16,19 +16,14 @@ classifiers = [
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Compilers",
     "Topic :: Text Editors :: Integrated Development Environments (IDE)",
 ]
 
-dependencies = [
-    "pygls>=2.0,<3.0",
-    "lsprotocol>=2024.0.0",
-    "lark>=1.2.0,<2.0",
-]
+dependencies = ["pygls>=2.0,<3.0", "lsprotocol>=2024.0.0", "lark>=1.2.0,<2.0"]
 
 [project.optional-dependencies]
 dev = [
@@ -38,7 +33,6 @@ dev = [
     "responses>=0.24",
     "ruff>=0.15.0",
     "mypy>=0.991",
-    "PyQt5>=5.15",
 ]
 
 [project.scripts]
@@ -52,7 +46,7 @@ Issues = "https://github.com/Czarnak/s7-lsp/issues"
 packages = ["src/s7_lsp"]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py312"
 line-length = 100
 src = ["src"]
 
@@ -61,7 +55,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 ignore = ["E501"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.12"
 strict = false
 warn_return_any = true
 warn_unused_configs = true
