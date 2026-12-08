@@ -278,9 +278,6 @@ def _extract_return_type(node: Tree) -> str | None:
                 value = str(token)
                 return value.strip('"') if value.startswith('"') else value
             found_name = True
-        elif isinstance(child, Tree) and child.data == "builtin_type":
-            if found_name:
-                return str(child.children[0]).upper()
     return None
 
 
