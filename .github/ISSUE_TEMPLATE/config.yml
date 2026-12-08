@@ -1,0 +1,10 @@
+# Issue template chooser configuration.
+#
+# Blank issues are disabled so every report arrives through a form with the version, client,
+# and code snippet needed for triage. Security reports are routed to a private advisory.
+blank_issues_enabled: false
+
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/Czarnak/s7-lsp/security/advisories/new
+    about: Report privately through a security advisory. Never open a public issue for a vulnerability.

@@ -1,0 +1,90 @@
+name: Feature request
+description: Propose a new editor feature, check, or language support, or an improvement to an existing one.
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [roadmap in the README](https://github.com/Czarnak/s7-lsp#roadmap) and the open issues first.
+
+        If TIA Portal accepts code that s7-lsp marks as an error, that is a bug, not a feature request: use the bug report form.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched the existing issues and the roadmap, and this is not already covered.
+          required: true
+
+  # The Area options map to "area: *" labels in .github/workflows/issue-labeler.yml.
+  # Keep the option text identical in both places, and never put a comma in an option:
+  # GitHub joins multiple selections with ", ", which the workflow splits on.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Pick every area involved. Use the last option for a language or file type s7-lsp does not support yet.
+      multiple: true
+      options:
+        - Parsing and syntax errors
+        - Semantic checks (warnings about types and variables)
+        - Editor features (hover / completion / definition / references / symbols)
+        - Server startup or connection to the editor
+        - Resource files (.s7res)
+        - New language or file type
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do in your editor, and what stops you today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What should the server do? For a new check, say what it should flag and at which severity.
+    validations:
+      required: true
+
+  - type: textarea
+    id: example
+    attributes:
+      label: Example code
+      description: >-
+        An SCL snippet the feature would act on, and what you expect to see: the diagnostic,
+        completion items, hover text, or target of go-to-definition. Remove confidential names.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you use today, or other designs you ruled out and why.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: verification
+    attributes:
+      label: Can you help verify it?
+      options:
+        - Yes - I can test it on real TIA Portal exports
+        - Yes - in my editor only
+        - No
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+    validations:
+      required: false

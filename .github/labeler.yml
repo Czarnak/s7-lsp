@@ -1,0 +1,61 @@
+# Path-to-label rules for .github/workflows/pr-labeler.yml (actions/labeler).
+#
+# Each area covers its source modules and the test files that exercise them. Test files are
+# listed by name because tests/ is flat: a new test file needs a rule here to be labeled.
+#
+# Labels are only ever added (sync-labels is off). Because every rule is derived from the
+# changed paths, an added label is always accurate for the current diff.
+
+# SCL grammar, parse tree to AST, error recovery. AWL stubs live here too until AWL gets an area.
+"area: parser":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/s7_lsp/parsers/scl_*"
+          - "src/s7_lsp/parsers/awl_*"
+          - "src/s7_lsp/parsers/parser_utils.py"
+          - "src/s7_lsp/ast_nodes.py"
+          - "tests/test_parsers.py"
+
+"area: semantic":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/s7_lsp/semantic/**"
+          - "tests/test_semantic_diagnostics.py"
+          - "tests/test_scope.py"
+          - "tests/test_symbol_table.py"
+          - "tests/test_type_info.py"
+
+"area: features":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/s7_lsp/features/**"
+          - "tests/test_completion.py"
+          - "tests/test_definition.py"
+          - "tests/test_hover.py"
+          - "tests/test_references.py"
+          - "tests/test_utils.py"
+
+"area: server":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/s7_lsp/server.py"
+          - "src/s7_lsp/workspace.py"
+          - "src/s7_lsp/__main__.py"
+          - "tests/test_server.py"
+
+# Resource files span the parser and semantic packages (resource_grammar.lark,
+# resource_parser.py, resource_diagnostics.py), so this rule matches the shared prefix.
+"area: resource-files":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/s7_lsp/**/resource_*"
+
+# Only documentation-only PRs: every changed file must be a Markdown file.
+# Most feature PRs also update the README, so a looser rule would put this label on nearly all PRs.
+documentation:
+  - changed-files:
+      - all-globs-to-all-files: "**/*.md"
+
+github_actions:
+  - changed-files:
+      - any-glob-to-any-file: ".github/workflows/**"
