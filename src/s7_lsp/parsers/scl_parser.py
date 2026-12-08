@@ -72,9 +72,10 @@ def _get_parser() -> Lark:
 def parse_scl(source: str, uri: str = "") -> ParsedDocument:
     """Parse SCL source text and return a ParsedDocument.
 
-    Always returns a document — on parse failure, the document will have
-    diagnostics but may have partial block information from the fallback
-    regex scanner.
+    Always returns a document. A syntax error inside a code block's statement
+    section is reported, then that section is blanked and the text re-parsed,
+    so the block keeps its declarations (see ``_statement_region``). Any other
+    syntax error falls back to the regex scanner, which keeps block names only.
 
     Args:
         source: Raw SCL source text.
@@ -85,35 +86,116 @@ def parse_scl(source: str, uri: str = "") -> ParsedDocument:
     """
     parser = _get_parser()
     doc = ParsedDocument(uri=uri, source=source)
+    text = source
+    masked = _mask_non_code(source)
 
-    try:
-        tree = parser.parse(source)
+    for _ in range(_MAX_RECOVERIES + 1):
+        try:
+            tree = parser.parse(text)
+        except UnexpectedInput as e:
+            doc.diagnostics.append(_parse_error_diagnostic(e))
+            region = _statement_region(masked, e.pos_in_stream)
+            # A region that is already blank means recovery made no progress.
+            if region is None or not text[region[0] : region[1]].strip():
+                break
+            text = _blank_span(text, *region)
+            masked = _blank_span(masked, *region)
+            continue
+        except Exception:
+            # Catch-all for unexpected parser failures — don't crash the LSP
+            logger.exception("Unexpected parser error")
+            doc.diagnostics.append(
+                Diagnostic(
+                    message="Internal parser error (see language server logs for details).",
+                    range=Range(Position(0, 0), Position(0, 0)),
+                    severity=1,
+                    source="s7-lsp",
+                )
+            )
+            return doc
         doc.tree = tree
         doc.blocks = _extract_blocks(tree)
-    except UnexpectedCharacters as e:
-        doc.diagnostics.append(unexpected_char_diagnostic(e))
-        doc.blocks = _fallback_extract_blocks(source)
-    except UnexpectedToken as e:
-        doc.diagnostics.append(
-            unexpected_token_diagnostic(e, clean_expected=_clean_expected_tokens)
-        )
-        doc.blocks = _fallback_extract_blocks(source)
-    except UnexpectedInput as e:
-        doc.diagnostics.append(generic_parse_diagnostic(e))
-        doc.blocks = _fallback_extract_blocks(source)
-    except Exception:
-        # Catch-all for unexpected parser failures — don't crash the LSP
-        logger.exception("Unexpected parser error")
-        doc.diagnostics.append(
-            Diagnostic(
-                message="Internal parser error (see language server logs for details).",
-                range=Range(Position(0, 0), Position(0, 0)),
-                severity=1,
-                source="s7-lsp",
-            )
-        )
+        return doc
 
+    doc.blocks = _fallback_extract_blocks(source)
     return doc
+
+
+def _parse_error_diagnostic(e: UnexpectedInput) -> Diagnostic:
+    """Turn a lark parse exception into a user-facing diagnostic."""
+    if isinstance(e, UnexpectedCharacters):
+        return unexpected_char_diagnostic(e)
+    if isinstance(e, UnexpectedToken):
+        return unexpected_token_diagnostic(e, clean_expected=_clean_expected_tokens)
+    return generic_parse_diagnostic(e)
+
+
+# ─── Error Recovery ──────────────────────────────────────────
+
+# Upper bound on re-parses per document; each one recovers a separate block.
+_MAX_RECOVERIES = 32
+
+# Comments, strings, quoted identifiers, pragmas and free-text REGION titles.
+# They are masked before looking for block keywords, so a keyword inside them
+# ("REGION Begin of cycle") is never taken for code.
+_NON_CODE = re.compile(
+    r"(?i)(?<![#.\w])(?:END_)?REGION(?!\w)[^\n]*"
+    r"|//[^\n]*"
+    r"|\(\*(?:[^*]|\*(?!\)))*\*\)"
+    r"|'[^']*(?:''[^']*)*'"
+    r'|"[^"]+"'
+    r"|\{[^}]*\}"
+)
+
+# Keywords only count when they are not part of a #local, member or longer name.
+_KW = r"(?i)(?<![#.\w]){}(?!\w)"
+_BLOCK_START = re.compile(
+    _KW.format(r"(?:FUNCTION_BLOCK|FUNCTION|ORGANIZATION_BLOCK|DATA_BLOCK|TYPE)")
+)
+_BODY_ANCHOR = re.compile(_KW.format(r"(?:END_VAR|BEGIN)"))
+_VAR_OPEN = re.compile(_KW.format(r"VAR(?:_INPUT|_OUTPUT|_IN_OUT|_TEMP|_GLOBAL|_EXTERNAL)?"))
+_CODE_BLOCK_END = re.compile(
+    _KW.format(r"(?:END_FUNCTION_BLOCK|END_FUNCTION|END_ORGANIZATION_BLOCK)")
+)
+
+
+def _blank_span(text: str, start: int, end: int) -> str:
+    """Replace text[start:end] with spaces, keeping line breaks so every
+    line/column position in the document stays the same."""
+    return text[:start] + re.sub(r"[^\r\n]", " ", text[start:end]) + text[end:]
+
+
+def _mask_non_code(source: str) -> str:
+    """Blank comments, strings, quoted identifiers, pragmas and REGION titles."""
+    return _NON_CODE.sub(lambda m: re.sub(r"[^\r\n]", " ", m.group(0)), source)
+
+
+def _statement_region(masked: str, offset: int | None) -> tuple[int, int] | None:
+    """Return the statement section of the code block containing *offset*.
+
+    The section runs from the block's last END_VAR (or its BEGIN) before the
+    error up to the block's END_ keyword. Returns None when the error is not
+    provably inside a statement section — in a declaration, a block header, or
+    at end of file — because blanking there would silently drop declarations
+    instead of only statements. DB and TYPE bodies are never matched: their
+    END_ keywords are not code-block ends, and the next block's header between
+    the error and a later code-block end rejects the region.
+    """
+    if offset is None or offset < 0:
+        return None
+    headers = list(_BLOCK_START.finditer(masked, 0, offset))
+    if not headers:
+        return None
+    anchors = list(_BODY_ANCHOR.finditer(masked, headers[-1].end(), offset))
+    if not anchors:
+        return None
+    body_start = anchors[-1].end()
+    if _VAR_OPEN.search(masked, body_start, offset):
+        return None  # the error is inside a VAR section, not a statement
+    block_end = _CODE_BLOCK_END.search(masked, offset)
+    if block_end is None or _BLOCK_START.search(masked, offset, block_end.start()):
+        return None
+    return body_start, block_end.start()
 
 
 # ─── Tree → AST Extraction ───────────────────────────────────

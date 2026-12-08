@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from s7_lsp.parsers.awl_parser import parse_awl
 from s7_lsp.parsers.resource_parser import parse_resource
 from s7_lsp.parsers.scl_parser import parse_scl
@@ -608,3 +610,287 @@ END_FUNCTION_BLOCK
 """
     doc = parse_scl(source, _SCL_URI)
     assert doc.diagnostics == []
+
+
+# ---------------------------------------------------------------------------
+# Error recovery: a syntax error inside a block's statement section must not
+# discard that block's declarations. Without recovery the whole file drops to
+# the regex fallback, which keeps only block names — hover, definition and
+# completion then lose every local variable of the block.
+# "REAL#1.0" is used as the bad statement only because the grammar does not
+# accept it yet (issue #5); any statement-level error would do.
+# ---------------------------------------------------------------------------
+
+
+def _var_names(block) -> list[str]:
+    return [d.name for s in block.var_sections for d in s.declarations]
+
+
+def _errors(doc) -> list[tuple[int, int]]:
+    return [
+        (d.range.start.line, d.range.start.character) for d in doc.diagnostics if d.severity == 1
+    ]
+
+
+def test_statement_error_keeps_declarations_of_block():
+    """Catches: a statement error wiping the block's VAR sections."""
+    source = """\
+FUNCTION_BLOCK "FB_A"
+    VAR_INPUT
+        start : Bool;
+    END_VAR
+    VAR
+        speed : Real;
+    END_VAR
+BEGIN
+    #speed := REAL#1.0;
+    #speed := 2.0;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert len(doc.blocks) == 1
+    block = doc.blocks[0]
+    assert block.name == "FB_A"
+    assert _var_names(block) == ["start", "speed"]
+    assert [d.type_name for s in block.var_sections for d in s.declarations] == ["BOOL", "REAL"]
+
+
+def test_statement_error_still_reported_at_original_position():
+    """Catches: recovery hiding the error or shifting its line/column."""
+    source = """\
+FUNCTION_BLOCK "FB_A"
+    VAR
+        speed : Real;
+    END_VAR
+BEGIN
+    #speed := REAL#1.0;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert _errors(doc) == [(5, 18)]
+
+
+def test_recovered_declarations_keep_exact_positions():
+    """Catches: recovery editing the text in a way that moves declaration ranges."""
+    clean = """\
+FUNCTION_BLOCK "FB_A"
+    VAR
+        speed : Real;
+    END_VAR
+BEGIN
+    #speed := 1.0;
+END_FUNCTION_BLOCK
+"""
+    broken = clean.replace("1.0;", "REAL#1.0;")
+    good = parse_scl(clean, _SCL_URI).blocks[0]
+    recovered = parse_scl(broken, _SCL_URI).blocks[0]
+    assert recovered.var_sections == good.var_sections
+    assert recovered.range.start == good.range.start
+
+
+def test_statement_errors_in_two_blocks_are_both_recovered_and_reported():
+    """Catches: recovery stopping after the first block, or reporting only one error."""
+    source = """\
+FUNCTION "FC_A" : Void
+    VAR_INPUT
+        a : Int;
+    END_VAR
+BEGIN
+    #a := REAL#1.0;
+END_FUNCTION
+
+FUNCTION_BLOCK "FB_B"
+    VAR
+        b : Real;
+    END_VAR
+BEGIN
+    #b := LREAL#2.0;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert [b.name for b in doc.blocks] == ["FC_A", "FB_B"]
+    assert [_var_names(b) for b in doc.blocks] == [["a"], ["b"]]
+    assert _errors(doc) == [(5, 14), (13, 15)]
+
+
+def test_statement_error_in_block_without_begin_is_recovered():
+    """Catches: recovery depending on BEGIN, which TIA NETWORK-style exports omit."""
+    source = """\
+{ S7_Optimized := 'TRUE' }
+FUNCTION_BLOCK "FB_A"
+    VAR
+        speed : Real;
+    END_VAR
+    { S7_Language := 'SCL' }
+    NETWORK
+        #speed := REAL#1.0;
+    END_NETWORK
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert _var_names(doc.blocks[0]) == ["speed"]
+    assert len(_errors(doc)) == 1
+
+
+def test_block_keywords_in_comments_and_strings_do_not_misplace_recovery():
+    """Catches: locating the statement section by keywords found inside comments,
+    strings or pragmas instead of real code."""
+    source = """\
+FUNCTION_BLOCK "FB_A"
+    VAR
+        text : String;
+        speed : Real;
+    END_VAR
+BEGIN
+    #text := 'BEGIN END_VAR';
+    #speed := REAL#1.0; // END_FUNCTION_BLOCK
+    (* END_FUNCTION_BLOCK *)
+    { note := 'END_FUNCTION_BLOCK' }
+    #speed := 2.0;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert _var_names(doc.blocks[0]) == ["text", "speed"]
+    assert len(_errors(doc)) == 1
+
+
+def test_declaration_error_is_not_recovered_into_partial_declarations():
+    """Catches: blanking from an earlier END_VAR over a broken VAR section, which
+    would silently return a block with that section missing."""
+    source = """\
+FUNCTION "FC_A" : Void
+    VAR_INPUT
+        a : Int;
+    END_VAR
+    VAR_IN_OUT
+        p : REF_TO Int;
+        q : Int;
+    END_VAR
+BEGIN
+    ;
+END_FUNCTION
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert [b.name for b in doc.blocks] == ["FC_A"]
+    assert doc.blocks[0].var_sections == []
+    assert len(_errors(doc)) == 1
+
+
+def test_hover_works_on_variable_in_block_with_statement_error():
+    """Catches: recovery not reaching the features that users actually see."""
+    from lsprotocol import types as lsp
+
+    from s7_lsp.features.hover import get_hover
+    from s7_lsp.semantic.symbol_table import SymbolTable
+
+    source = """\
+FUNCTION_BLOCK "FB_A"
+    VAR
+        speed : Real;
+    END_VAR
+BEGIN
+    #speed := REAL#1.0;
+    #speed := 2.0;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    table = SymbolTable()
+    table.add_from_document(_SCL_URI, doc.blocks)
+    hover = get_hover(doc, lsp.Position(line=6, character=6), source, table)
+    assert hover is not None
+    assert "REAL" in hover.contents.value.upper()
+
+
+def test_unrecoverable_error_is_reported_once():
+    """Catches: a wrong END keyword (lark reports it at end of file) being
+    "recovered" by blanking, or reported more than once."""
+    source = """\
+FUNCTION_BLOCK "FB_A"
+    VAR
+        x : Int;
+    END_VAR
+BEGIN
+    #x := 1;
+END_FUNCTION
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert [b.name for b in doc.blocks] == ["FB_A"]
+    assert len(_errors(doc)) == 1
+
+
+def test_missing_end_keyword_does_not_swallow_next_block():
+    """Catches: blanking from one block's bad statement to the next block's END
+    keyword (FB_A has none), which would erase FB_B's header and declarations."""
+    source = """\
+FUNCTION_BLOCK "FB_A"
+    VAR
+        a : Int;
+    END_VAR
+BEGIN
+    #a := REAL#1.0;
+
+FUNCTION_BLOCK "FB_B"
+    VAR
+        b : Int;
+    END_VAR
+BEGIN
+    #b := 1;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert sorted(b.name for b in doc.blocks) == ["FB_A", "FB_B"]
+    assert len(_errors(doc)) == 1
+
+
+_ERROR_BEFORE_ANY_BLOCK = """\
+garbage
+FUNCTION_BLOCK "FB_A"
+BEGIN
+    ;
+END_FUNCTION_BLOCK
+"""
+
+_ERROR_IN_FIRST_VAR_SECTION = """\
+FUNCTION "FC_A" : Void
+    VAR_IN_OUT
+        p : REF_TO Int;
+    END_VAR
+BEGIN
+    ;
+END_FUNCTION
+"""
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(_ERROR_BEFORE_ANY_BLOCK, id="error-before-any-block"),
+        pytest.param(_ERROR_IN_FIRST_VAR_SECTION, id="error-in-first-var-section"),
+    ],
+)
+def test_error_outside_any_statement_section_falls_back(source):
+    """Catches: treating an error that is not inside a statement section as
+    recoverable (or crashing while looking for one)."""
+    doc = parse_scl(source, _SCL_URI)
+    assert len(doc.blocks) == 1
+    assert doc.blocks[0].var_sections == []
+    assert len(_errors(doc)) == 1
+
+
+def test_keywords_in_region_titles_do_not_misplace_recovery():
+    """Catches: taking a word in a free-text REGION title (here "Begin" and
+    "Var") for the BEGIN / VAR keywords, which blocks or misplaces recovery."""
+    source = """\
+FUNCTION_BLOCK "FB_A"
+    VAR
+        speed : Real;
+    END_VAR
+BEGIN
+    REGION Begin of cycle: reset Var values
+        #speed := REAL#1.0;
+    END_REGION Begin of cycle: reset Var values
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert _var_names(doc.blocks[0]) == ["speed"]
+    assert len(_errors(doc)) == 1
