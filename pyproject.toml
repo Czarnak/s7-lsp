@@ -23,7 +23,7 @@ classifiers = [
     "Topic :: Text Editors :: Integrated Development Environments (IDE)",
 ]
 
-dependencies = ["pygls>=2.0,<3.0", "lsprotocol>=2024.0.0", "lark>=1.2.0,<2.0"]
+dependencies = ["pygls>=2.0,<4.0", "lsprotocol>=2024.0.0", "lark>=1.2.0,<2.0"]
 
 [project.optional-dependencies]
 dev = [
