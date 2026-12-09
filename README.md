@@ -60,22 +60,19 @@ s7-lsp --version
 ## Development
 
 ```bash
-# Clone and install in development mode
+# Clone and install in development mode, with the dev tools (pytest, ruff, mypy)
 git clone https://github.com/Czarnak/s7-lsp.git
 cd s7-lsp
-pip install -e .
+pip install -e ".[dev]"
 
 # Lint
-pip install ruff
 ruff check src/
 ruff format src/
 
 # Type check
-pip install mypy
 mypy src/s7_lsp/ --ignore-missing-imports
 
 # Test
-pip install pytest
 pytest -q
 ```
 
