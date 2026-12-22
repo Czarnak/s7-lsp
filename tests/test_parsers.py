@@ -313,6 +313,70 @@ END_TYPE
     assert decls[1].attribute == "{ S7_SetPoint := 'True'}"
 
 
+def test_assignment_attempt_parses():
+    """The assignment attempt operator "?=" (for references and VARIANT)
+    parses like the other assignment operators."""
+    source = """\
+FUNCTION_BLOCK "TestFB"
+    VAR
+        x : Int;
+        y : Variant;
+    END_VAR
+    #x ?= #y;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+
+
+def test_goto_and_jump_label_parse():
+    """GOTO and the jump label it targets parse, including a label inside
+    a nested statement list and one followed by an empty statement."""
+    source = """\
+FUNCTION_BLOCK "TestFB"
+    VAR
+        x : Int;
+    END_VAR
+BEGIN
+    IF #x > 0 THEN
+        GOTO lbl;
+    END_IF;
+    #x := 2;
+lbl: #x := 1;
+    IF #x = 1 THEN
+        GOTO done;
+    END_IF;
+    done: ;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert [d.name for s in doc.blocks[0].var_sections for d in s.declarations] == ["x"]
+
+
+def test_case_label_name_is_not_taken_as_jump_label():
+    """An unprefixed name before ":" inside CASE is still a new case branch,
+    not a jump label at the end of the previous branch."""
+    source = """\
+FUNCTION_BLOCK "TestFB"
+    VAR
+        x : Int;
+        y : Int;
+    END_VAR
+BEGIN
+    CASE #x OF
+        1: #y := 1;
+        C_A: #y := 2;
+    END_CASE;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert doc.tree is not None
+    assert len(list(doc.tree.find_data("case_branch"))) == 2
+    assert list(doc.tree.find_data("jump_label")) == []
+
+
 def test_bit_access_member_parses():
     """Bit-select access on a WORD/DWORD tag (e.g. "myWord".%X0) parses."""
     source = """\

@@ -134,6 +134,8 @@ db_assign: expr ":=" expr ";"
      | return_stmt ";"
      | exit_stmt ";"
      | continue_stmt ";"
+     | goto_stmt ";"
+     | jump_label
      | simple_stmt ";"
      | ";"
      | ATTRIBUTE
@@ -170,6 +172,13 @@ return_stmt: "RETURN"i
 exit_stmt: "EXIT"i
 
 continue_stmt: "CONTINUE"i
+
+goto_stmt: "GOTO"i IDENT
+
+// Target of a GOTO, e.g. "lbl: #x := 1;". The statement after the colon
+// parses on its own. Low priority so that "name:" inside a CASE stays a
+// case label instead of becoming a jump label in the previous branch.
+jump_label.-1: IDENT ":"
 
 // TIA Portal sometimes re-echoes the title after END_REGION too, e.g.
 // "REGION Foo ... END_REGION Foo". A pragma may also appear as the first
@@ -289,8 +298,8 @@ param_name: IDENT | QUOTED_IDENT
 //  Terminals
 // ═══════════════════════════════════════════════════════════════
 
-// Assignment operators
-ASSIGN_OP: ":=" | "+=" | "-=" | "*=" | "/="
+// Assignment operators; "?=" is the assignment attempt for references
+ASSIGN_OP: ":=" | "+=" | "-=" | "*=" | "/=" | "?="
 
 // Version number: 0.1, 1.0, etc.
 VERSION_NUM: /\d+\.\d+/
