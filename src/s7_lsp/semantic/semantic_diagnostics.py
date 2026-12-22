@@ -28,7 +28,8 @@ from s7_lsp.semantic.type_checker import is_builtin_type
 # Pattern to match #identifier usage in SCL source bodies.
 # \w is Unicode-aware, matching SCL identifiers containing German umlauts
 # (ä/ö/ü/ß), which TIA Portal permits and are common in real exported code.
-_HASH_IDENT_RE = re.compile(r"#([A-Za-z_]\w*)")
+# A '#' right after a word character is part of a literal (16#FF, WORD#16#AB).
+_HASH_IDENT_RE = re.compile(r"(?<!\w)#([A-Za-z_]\w*)")
 
 # Pattern to match assignment to a hash-prefixed variable: #varName :=
 _HASH_ASSIGN_RE = re.compile(r"#([A-Za-z_]\w*)\s*:=")
