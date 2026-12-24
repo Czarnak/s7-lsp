@@ -139,7 +139,8 @@ def _check_undeclared_type_references(
 
     for section in block.var_sections:
         for decl in section.declarations:
-            type_name = decl.type_name.strip()
+            # A reference is as known as the type it points to.
+            type_name = decl.type_name.strip().removeprefix("REF_TO ")
 
             # Skip compound structural types.
             upper = type_name.upper()

@@ -640,6 +640,47 @@ END_DATA_BLOCK
     assert doc.diagnostics == []
 
 
+@pytest.mark.parametrize(
+    ("type_ref", "expected"),
+    [
+        ("REF_TO Int", "REF_TO INT"),
+        ("ref_to\n    Int", "REF_TO INT"),
+        ('REF_TO "UDT1"', "REF_TO UDT1"),
+        ("REF_TO MyType", "REF_TO MyType"),
+        ("REF_TO Array[*] of Int", "REF_TO ARRAY OF INT"),
+        ("REF_TO Array[0..3] of Int", "REF_TO ARRAY OF INT"),
+        ("Array[*] of Int", "ARRAY OF INT"),
+        ("Array[ * , * ] of Real", "ARRAY OF REAL"),
+        # Not references: names that only start like the keyword.
+        ("REF_TOInt", "REF_TOInt"),
+        ("REF_TO_Buffer", "REF_TO_Buffer"),
+    ],
+)
+def test_reference_and_open_array_declarations_parse(type_ref, expected):
+    """REF_TO and Array[*] parameters keep their type, name and neighbours."""
+    source = f"""\
+FUNCTION "F" : Void
+ VAR_IN_OUT
+  p : {type_ref};
+  q : Int;
+ END_VAR
+BEGIN
+ ;
+END_FUNCTION
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    decls = doc.blocks[0].var_sections[0].declarations
+    assert [(d.name, d.type_name) for d in decls] == [("p", expected), ("q", "INT")]
+
+
+def test_function_returning_reference_keeps_name_and_return_type():
+    """A reference is also allowed as the return type of a function."""
+    doc = parse_scl('FUNCTION "F" : REF_TO "UDT1"\nBEGIN\n ;\nEND_FUNCTION\n', _SCL_URI)
+    assert doc.diagnostics == []
+    assert (doc.blocks[0].name, doc.blocks[0].return_type) == ("F", "REF_TO UDT1")
+
+
 def test_for_loop_with_hash_prefixed_counter_parses():
     """A FOR loop counter may be a local (#-prefixed) variable, not just a
     bare identifier, e.g. "FOR #i := 0 TO 3 DO"."""
@@ -993,7 +1034,7 @@ FUNCTION "FC_A" : Void
         a : Int;
     END_VAR
     VAR_IN_OUT
-        p : REF_TO Int;
+        p : Array[0..3] Int;
         q : Int;
     END_VAR
 BEGIN
@@ -1083,7 +1124,7 @@ END_FUNCTION_BLOCK
 _ERROR_IN_FIRST_VAR_SECTION = """\
 FUNCTION "FC_A" : Void
     VAR_IN_OUT
-        p : REF_TO Int;
+        p : Array[0..3] Int;
     END_VAR
 BEGIN
     ;

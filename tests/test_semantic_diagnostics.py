@@ -312,6 +312,35 @@ END_FUNCTION_BLOCK
             f"Unknown type '{type_name}' for variable 'x' in block 'FB_Str'"
         ]
 
+    @pytest.mark.parametrize(
+        ("type_ref", "unknown"),
+        [
+            ("REF_TO Int", None),
+            ("REF_TO String", None),
+            ('REF_TO "MotorControl"', None),
+            ("REF_TO Array[*] of Int", None),
+            ('REF_TO "Nope"', "Nope"),
+        ],
+    )
+    def test_reference_checks_referenced_type(
+        self, type_ref: str, unknown: str | None, symbol_table_with_motor_fb: SymbolTable
+    ) -> None:
+        """REF_TO itself is never unknown; the type it points to can be (issue #6)."""
+        source = f"""\
+FUNCTION "FC_Ref" : Void
+VAR_IN_OUT
+    p : {type_ref};
+END_VAR
+BEGIN
+    ;
+END_FUNCTION
+"""
+        doc = parse_scl(source, _TEST_URI)
+        assert doc.diagnostics == []
+        messages = [d.message for d in get_semantic_diagnostics(doc, symbol_table_with_motor_fb)]
+        expected = [f"Unknown type '{unknown}' for variable 'p' in block 'FC_Ref'"]
+        assert messages == (expected if unknown else [])
+
     def test_array_type_skipped(self, empty_symbol_table: SymbolTable) -> None:
         """ARRAY types are structural — no Unknown type warning."""
         section = VarSection(

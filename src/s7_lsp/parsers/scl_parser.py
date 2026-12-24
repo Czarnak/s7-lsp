@@ -265,6 +265,8 @@ def _extract_return_type(node: Tree) -> str | None:
     for child in node.children:
         if isinstance(child, Tree) and child.data == "builtin_type":
             return str(child.children[0]).upper()
+        if isinstance(child, Tree) and child.data == "ref_type":
+            return _type_to_string(child)
         if isinstance(child, Tree) and child.data in ("quoted_name", "plain_name"):
             # Skip the function name itself — return type comes after ':'
             continue
@@ -384,7 +386,13 @@ def _extract_single_var_decl(node: Tree, section_kind: VarSectionKind) -> list[V
                     for t in child.children
                     if isinstance(t, Token)
                 ]
-            elif child.data in ("builtin_type", "string_type", "array_type", "struct_decl"):
+            elif child.data in (
+                "builtin_type",
+                "string_type",
+                "array_type",
+                "struct_decl",
+                "ref_type",
+            ):
                 type_name = _type_to_string(child)
             elif child.data in ("quoted_name", "plain_name"):
                 type_name = _name_to_string(child)
@@ -437,6 +445,12 @@ def _type_to_string(node: Tree) -> str:
 
     if node.data == "struct_decl":
         return "STRUCT"
+
+    if node.data == "ref_type":
+        target = node.children[0]
+        if target.data in ("quoted_name", "plain_name"):
+            return f"REF_TO {_name_to_string(target)}"
+        return f"REF_TO {_type_to_string(target)}"
 
     return "<unknown>"
 

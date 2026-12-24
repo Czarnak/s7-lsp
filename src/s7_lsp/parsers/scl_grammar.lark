@@ -85,6 +85,7 @@ struct_field_init: (IDENT | QUOTED_IDENT) ":=" expr
          | name_ref
          | qualified_type_ref
          | struct_decl
+         | ref_type
 
 // Dotted type reference, e.g. "_.Button" for a type nested under a namespace.
 qualified_type_ref: name_ref ("." member)+
@@ -94,7 +95,12 @@ builtin_type: BUILTIN_TYPE
 // ARRAY [1..10] OF INT  or  ARRAY [0..3, 0..7] OF BYTE
 array_type: "ARRAY"i "[" array_range ("," array_range)* "]" "OF"i type_ref
 
+// "*" leaves the limits open; they come from the array passed by the caller.
 array_range: expr ".." expr
+           | "*"
+
+// Reference to a tag of the given type: REF_TO Int, REF_TO "UDT1"
+ref_type: _REF_TO type_ref
 
 // STRING[254] or STRING
 string_type: STRING_TYPE_KW ("[" expr "]")?
@@ -316,6 +322,10 @@ REGION_TITLE: / +[^\n]+/
 
 // Built-in type keywords — priority 4 to match before IDENT
 BUILTIN_TYPE.4: /(?i)\b(?:BOOL|SINT|USINT|UINT|UDINT|LINT|ULINT|LREAL|DINT|REAL|BYTE|WORD|DWORD|LWORD|WCHAR|CHAR|LTIME_OF_DAY|TIME_OF_DAY|LDATE_AND_TIME|DATE_AND_TIME|LTIME|LDATE|TIME|DATE|INT)\b/
+
+// Needs \b, or "REF_TOInt" would also read as a reference to "Int". The leading
+// underscore keeps the keyword out of the parse tree.
+_REF_TO.4: /(?i)\bREF_TO\b/
 
 STRING_TYPE_KW.4: /(?i)\b(?:WSTRING|STRING)\b/
 
