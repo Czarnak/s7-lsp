@@ -405,6 +405,70 @@ END_FUNCTION_BLOCK
     assert [str(n.children[0]) for n in doc.tree.find_data("jump_label")] == ["end_if_done"]
 
 
+@pytest.mark.parametrize(
+    "keyword",
+    ["END_IF", "END_CASE", "END_FOR", "END_WHILE", "END_REPEAT", "END_REGION", "END_NETWORK"],
+)
+def test_closing_keyword_is_not_a_variable(keyword):
+    """A stray "END_IF;" is an error, not a variable used as a statement.
+
+    Reading it as a variable also kept every IF inside a CASE open as a second
+    interpretation, which made parsing quadratic in the number of branches."""
+    source = f"""\
+FUNCTION_BLOCK "TestFB"
+    VAR
+        x : Int;
+    END_VAR
+BEGIN
+    #x := 1;
+    {keyword};
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics != []
+
+
+def test_variable_name_may_start_with_a_closing_keyword():
+    """Only whole keywords are excluded, "end_if_done" is a normal variable."""
+    source = """\
+FUNCTION_BLOCK "TestFB"
+    VAR
+        x : Int;
+    END_VAR
+BEGIN
+    #x := end_if_done;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert doc.tree is not None
+    assert [str(n.children[0]) for n in doc.tree.find_data("ident_ref")] == ["end_if_done"]
+
+
+def test_named_case_branches_with_nested_blocks():
+    """Named branches that contain an IF or FOR block stay separate branches,
+    and the names are not read as jump labels inside the previous block."""
+    source = """\
+FUNCTION_BLOCK "TestFB"
+    VAR
+        x : Int;
+        y : Int;
+    END_VAR
+BEGIN
+    CASE #x OF
+        C_A: IF #y = 1 THEN #y := 2; END_IF;
+        C_B: FOR #y := 0 TO 3 DO #x := 1; END_FOR;
+        C_C: IF #y = 3 THEN GOTO done; done: ; END_IF;
+    END_CASE;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert doc.tree is not None
+    assert len(list(doc.tree.find_data("case_branch"))) == 3
+    assert [str(n.children[0]) for n in doc.tree.find_data("jump_label")] == ["done"]
+
+
 def test_case_label_name_is_not_taken_as_jump_label():
     """An unprefixed name before ":" inside CASE is still a new case branch,
     not a jump label at the end of the previous branch."""
