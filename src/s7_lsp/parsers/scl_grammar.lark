@@ -288,6 +288,8 @@ param_name: IDENT | QUOTED_IDENT
         | BIN_INT             -> bin_lit
         | OCT_INT             -> oct_lit
         | TYPED_INT           -> typed_int_lit
+        | TYPED_REAL          -> typed_real_lit
+        | TYPED_STRING        -> typed_string_lit
         | TIME_LITERAL        -> time_lit
         | DATE_LITERAL        -> date_lit
         | TOD_LITERAL         -> tod_lit
@@ -338,6 +340,12 @@ VAR_NAME: /(?!END_(?:IF|CASE|FOR|WHILE|REPEAT|REGION|NETWORK)\b)[^\W\d]\w*/i
 
 // Typed integer: INT#123, WORD#16#FF, BYTE#2#11001100, W#16#0 (short form)
 TYPED_INT.3: /(?i)(?:SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT|BYTE|WORD|DWORD|LWORD|W)#(?:(?:16#[0-9A-Fa-f_]+)|(?:8#[0-7_]+)|(?:2#[01_]+)|(?:[+-]?\d[\d_]*))/
+
+// Typed real: REAL#1.0, LREAL#1.0
+TYPED_REAL.3: /(?i)(?:LREAL|REAL)#[+-]?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?/
+
+// Typed string and character: STRING#'text', WSTRING#'text', CHAR#'x'
+TYPED_STRING.3: /(?i)(?:WSTRING|STRING|CHAR)#'[^']*(?:''[^']*)*'/
 
 // Time literals: T#5s, LT#1h30m500ms, TIME#-5d3h, LTIME#100us, T#1.5s
 // Single regex to avoid lark (?i) flag issues when combining alternatives
