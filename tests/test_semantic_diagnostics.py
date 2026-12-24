@@ -252,6 +252,53 @@ class TestUndeclaredTypeReferences:
         type_warnings = [d for d in diags if d.severity == 2 and "Unknown type" in d.message]
         assert not type_warnings
 
+    @pytest.mark.parametrize(
+        "type_name",
+        [
+            *("Tod", "LTod", "DT", "LDT", "DTL", "S5Time"),
+            *("Variant", "Any", "Pointer", "DB_ANY"),
+            *("Timer", "Counter", "Block_FB"),
+            *("TON", "TOF", "TP", "TONR", "TON_TIME", "TONR_LTIME"),
+            *("CTU", "CTD", "CTUD", "CTU_INT", "CTUD_ULINT"),
+            *("R_TRIG", "F_TRIG"),
+            *("IEC_TIMER", "IEC_LTIMER", "IEC_COUNTER", "IEC_UDCOUNTER"),
+            *("HW_IO", "HW_SUBMODULE", "OB_CYCLIC", "CONN_OUC"),
+            *("ERROR_STRUCT", "TADDR_Param", "TCON_IP_v4"),
+        ],
+    )
+    def test_system_type_no_warning(self, type_name: str, empty_symbol_table: SymbolTable) -> None:
+        """Types supplied by the CPU are never looked up as workspace blocks (issue #25)."""
+        source = f"""\
+FUNCTION_BLOCK "FB_Types"
+VAR
+    x : {type_name};
+END_VAR
+BEGIN
+END_FUNCTION_BLOCK
+"""
+        doc = parse_scl(source, _TEST_URI)
+        assert doc.diagnostics == []
+        assert get_semantic_diagnostics(doc, empty_symbol_table) == []
+
+    @pytest.mark.parametrize(
+        "type_name", ["TON_Motor", "DTL2", "MyTimer", "IEC_Station", "CTU_REAL", "HW_Pump"]
+    )
+    def test_system_type_lookalike_still_reported(
+        self, type_name: str, empty_symbol_table: SymbolTable
+    ) -> None:
+        """Catches: matching system types by prefix, which would hide missing blocks."""
+        source = f"""\
+FUNCTION_BLOCK "FB_Types"
+VAR
+    x : {type_name};
+END_VAR
+BEGIN
+END_FUNCTION_BLOCK
+"""
+        doc = parse_scl(source, _TEST_URI)
+        messages = [d.message for d in get_semantic_diagnostics(doc, empty_symbol_table)]
+        assert messages == [f"Unknown type '{type_name}' for variable 'x' in block 'FB_Types'"]
+
     def test_known_block_type_no_warning(self, symbol_table_with_motor_fb: SymbolTable) -> None:
         """A variable typed as a registered block (e.g. FB instance) → no Warning."""
         section = VarSection(

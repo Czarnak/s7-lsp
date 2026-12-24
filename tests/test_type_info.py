@@ -11,6 +11,7 @@ Covers every acceptance criterion for task_002:
 
 import pytest
 
+from s7_lsp.semantic.type_checker import is_builtin_type
 from s7_lsp.semantic.type_info import (
     BUILTIN_TYPE_INFO,
     get_type_hover_text,
@@ -49,6 +50,12 @@ EXPECTED_TYPES = {
     "DATE_AND_TIME",
     "LDATE_AND_TIME",
 }
+
+
+def test_every_described_type_is_known_to_the_type_check():
+    """Hover/completion and the type check keep separate tables. A type offered by
+    completion must never be reported as unknown once it is used."""
+    assert [name for name in BUILTIN_TYPE_INFO if not is_builtin_type(name)] == []
 
 
 # ---------------------------------------------------------------------------
