@@ -1101,3 +1101,33 @@ END_FUNCTION_BLOCK
     doc = parse_scl(source, _SCL_URI)
     assert _var_names(doc.blocks[0]) == ["speed"]
     assert len(_errors(doc)) == 1
+
+
+@pytest.mark.parametrize(
+    ("type_ref", "expected"),
+    [
+        ("String", "STRING"),
+        ("String[20]", "STRING[20]"),
+        ("wstring [ 5 ]", "WSTRING[5]"),
+        ("String[MAX_LEN]", "STRING[MAX_LEN]"),
+        ('String["MAX_LEN"]', 'STRING["MAX_LEN"]'),
+        ("Array[0..3] of String[20]", "ARRAY OF STRING[20]"),
+        # The parse tree drops operators, so a compound length is abbreviated
+        # rather than shown wrongly (e.g. "-5" as "5").
+        ("String[MAX_LEN + 1]", "STRING[...]"),
+        ("String[-5]", "STRING[...]"),
+    ],
+)
+def test_string_type_name_keeps_length(type_ref, expected):
+    """The declared string length is preserved in the variable's type name."""
+    source = f"""\
+FUNCTION_BLOCK "FB_Str"
+VAR
+    name : {type_ref};
+END_VAR
+BEGIN
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, "file:///test.scl")
+    assert doc.diagnostics == []
+    assert doc.blocks[0].var_sections[0].declarations[0].type_name == expected

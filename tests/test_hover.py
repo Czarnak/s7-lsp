@@ -14,6 +14,8 @@ from __future__ import annotations
 from lsprotocol import types as lsp
 
 from s7_lsp.features.hover import get_hover
+from s7_lsp.parsers.scl_parser import parse_scl
+from s7_lsp.semantic.symbol_table import SymbolTable
 
 _TEST_URI = "file:///test/sample.scl"
 
@@ -74,6 +76,23 @@ class TestHashPrefixedVariableHover:
         val = _hover_value(hover)
         assert "InputValue" in val
         assert "INT" in val
+
+    def test_hover_sized_string_shows_length(self):
+        """Hovering a String[20] variable shows its declared length."""
+        source = """\
+FUNCTION_BLOCK "FB_Str"
+VAR
+    name : String[20];
+END_VAR
+BEGIN
+    #name := 'abc';
+END_FUNCTION_BLOCK
+"""
+        doc = parse_scl(source, _TEST_URI)
+        table = SymbolTable()
+        table.add_from_document(_TEST_URI, doc.blocks)
+        val = _hover_value(get_hover(doc, _pos(5, 5), source, table))
+        assert "STRING[20]" in val
 
     def test_hover_hash_no_symbol_table_returns_none(self, parsed_document, sample_scl_source):
         """Without a symbol table, hash-prefix hover returns None."""
