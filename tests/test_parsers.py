@@ -285,6 +285,34 @@ END_DATA_BLOCK
     assert doc.diagnostics == []
 
 
+def test_pragma_after_variable_name_parses():
+    """A pragma between the variable name and the colon (how TIA Portal
+    exports variable attributes) parses and the declaration keeps its name,
+    type and attribute, also for STRUCT members in a TYPE."""
+    source = """\
+FUNCTION_BLOCK "F"
+ VAR_INPUT
+  Start { ExternalAccessible := 'False'; ExternalVisible := 'False'; ExternalWritable := 'False'} : Bool;
+  a { S7_SetPoint := 'True'} : Int;
+ END_VAR
+BEGIN
+ ;
+END_FUNCTION_BLOCK
+
+TYPE "UDT_A"
+VERSION : 0.1
+   STRUCT
+      Speed { S7_SetPoint := 'True'} : Real;
+   END_STRUCT;
+END_TYPE
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    decls = doc.blocks[0].var_sections[0].declarations
+    assert [(d.name, d.type_name) for d in decls] == [("Start", "BOOL"), ("a", "INT")]
+    assert decls[1].attribute == "{ S7_SetPoint := 'True'}"
+
+
 def test_bit_access_member_parses():
     """Bit-select access on a WORD/DWORD tag (e.g. "myWord".%X0) parses."""
     source = """\

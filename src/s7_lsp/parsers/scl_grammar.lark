@@ -58,7 +58,9 @@ constant_flag: "CONSTANT"i
 retain_flag: "RETAIN"i
 db_specific_flag: "DB_SPECIFIC"i
 
-var_decl: ATTRIBUTE? ident_list ":" type_ref var_init? ";"
+// TIA Portal exports variable attributes between the name and the colon,
+// e.g. "Start { ExternalAccessible := 'False' } : Bool;".
+var_decl: ATTRIBUTE? ident_list ATTRIBUTE? ":" type_ref var_init? ";"
 
 // A quoted name (e.g. "1_PLC") is required whenever the identifier would
 // otherwise be invalid unquoted, e.g. starting with a digit.
