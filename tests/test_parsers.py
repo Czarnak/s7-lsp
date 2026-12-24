@@ -1154,3 +1154,82 @@ END_FUNCTION_BLOCK
     doc = parse_scl(source, "file:///test.scl")
     assert doc.diagnostics == []
     assert doc.blocks[0].var_sections[0].declarations[0].type_name == expected
+
+
+# ─── Comment sections ─────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        pytest.param("/* note */", id="single-line"),
+        pytest.param("/* first line\n   second line */", id="multi-line"),
+        pytest.param("/** boxed **/", id="extra-asterisks"),
+        pytest.param("/**/", id="empty"),
+        pytest.param("/* a (* b *) // c 'd */", id="other-comment-markers-inside"),
+        pytest.param("(/* note */)", id="multilingual"),
+        pytest.param("(/* a (* b *) // c */ d */)", id="multilingual-markers-inside"),
+        pytest.param("(* note *)", id="parenthesis-asterisk"),
+    ],
+)
+def test_comment_section_parses(comment):
+    """Every SCL comment section form is skipped, and the code around it is kept."""
+    source = f"""\
+FUNCTION "F_T" : Void
+VERSION : 0.1
+   VAR_TEMP
+      {comment}
+      i : Int; {comment}
+      j : Int;
+   END_VAR
+
+BEGIN
+{comment}
+#i := 1 {comment} + 2;
+#j := #i / 2;
+END_FUNCTION
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert _var_names(doc.blocks[0]) == ["i", "j"]
+
+
+def test_code_between_two_comment_sections_is_not_swallowed():
+    """Catches: a comment running on to the last "*/" instead of the first one,
+    which would hide the statement error between the two comments."""
+    source = """\
+FUNCTION "F_T" : Void
+BEGIN
+/* one */
+#i := REAL@1.0;
+/* two */
+END_FUNCTION
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert [line for line, _ in _errors(doc)] == [3]
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        pytest.param("/* END_FUNCTION_BLOCK */", id="slash-asterisk"),
+        pytest.param("(/* it's */ END_FUNCTION_BLOCK */)", id="multilingual"),
+    ],
+)
+def test_block_keywords_in_slash_asterisk_comments_do_not_misplace_recovery(comment):
+    """Catches: the recovery scanner not knowing a comment form the grammar accepts,
+    and taking a keyword inside that comment for the end of the block."""
+    source = f"""\
+FUNCTION_BLOCK "FB_A"
+    VAR
+        speed : Real;
+    END_VAR
+BEGIN
+    #speed := REAL@1.0;
+    {comment}
+    #speed := REAL@2.0;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert _var_names(doc.blocks[0]) == ["speed"]
+    assert len(_errors(doc)) == 1

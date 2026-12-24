@@ -392,7 +392,9 @@ ATTRIBUTE: /\{[^}]*\}/
 // ─── Comments & Whitespace (ignored) ─────────────────────────
 
 COMMENT_LINE: /\/\/[^\n]*/
-COMMENT_BLOCK: /\(\*([^*]|\*(?!\)))*\*\)/
+// Three forms: (* ... *), /* ... */ and the multilingual (/* ... */).
+// Keep in sync with _NON_CODE in scl_parser.py.
+COMMENT_BLOCK: /\(\*([^*]|\*(?!\)))*\*\)|\(\/\*([^*]|\*(?!\/\)))*\*\/\)|\/\*([^*]|\*(?!\/))*\*\//
 
 %ignore COMMENT_LINE
 %ignore COMMENT_BLOCK
