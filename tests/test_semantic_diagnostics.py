@@ -271,6 +271,47 @@ class TestUndeclaredTypeReferences:
         type_warnings = [d for d in diags if "Unknown type" in d.message]
         assert not type_warnings
 
+    @pytest.mark.parametrize(
+        "type_ref",
+        ["String[20]", "WString[5]", "string [ 20 ]", 'String["MAX_LEN"]', "String[MAX + 1]"],
+    )
+    def test_sized_string_no_warning(self, type_ref: str, empty_symbol_table: SymbolTable) -> None:
+        """A STRING/WSTRING with a length is as built-in as one without (issue #4)."""
+        source = f"""\
+FUNCTION_BLOCK "FB_Str"
+VAR
+    name : {type_ref};
+END_VAR
+BEGIN
+    #name := 'abc';
+END_FUNCTION_BLOCK
+"""
+        doc = parse_scl(source, _TEST_URI)
+        assert doc.diagnostics == []
+        assert get_semantic_diagnostics(doc, empty_symbol_table) == []
+
+    @pytest.mark.parametrize("type_name", ["INT[5]", "CHAR[3]", "StringHelper", "Nope[1]"])
+    def test_length_suffix_only_accepted_on_strings(
+        self, type_name: str, empty_symbol_table: SymbolTable
+    ) -> None:
+        """Only STRING/WSTRING take a length; look-alike names stay unknown."""
+        block = BlockDeclaration(
+            kind=BlockKind.FUNCTION_BLOCK,
+            name="FB_Str",
+            var_sections=[
+                VarSection(
+                    kind=VarSectionKind.VAR,
+                    declarations=[_make_var_decl("x", type_name)],
+                    range=_make_range(),
+                )
+            ],
+            range=_make_range(),
+        )
+        diags = get_semantic_diagnostics(_empty_doc(blocks=[block]), empty_symbol_table)
+        assert [d.message for d in diags] == [
+            f"Unknown type '{type_name}' for variable 'x' in block 'FB_Str'"
+        ]
+
     def test_array_type_skipped(self, empty_symbol_table: SymbolTable) -> None:
         """ARRAY types are structural — no Unknown type warning."""
         section = VarSection(

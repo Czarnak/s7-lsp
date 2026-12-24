@@ -423,7 +423,7 @@ def _type_to_string(node: Tree) -> str:
                 # Check for length specification [n]
                 for c2 in node.children:
                     if isinstance(c2, Tree):
-                        return f"{base}[...]"
+                        return f"{base}[{_string_length_to_string(c2)}]"
                 return base
         return "STRING"
 
@@ -439,6 +439,18 @@ def _type_to_string(node: Tree) -> str:
         return "STRUCT"
 
     return "<unknown>"
+
+
+def _string_length_to_string(length: Tree) -> str:
+    """Return the source text of a string length, or "..." if it is compound.
+
+    A plain number or constant is a node holding exactly one token. Operators
+    are not kept in the parse tree, so an expression such as ``MAX + 1`` cannot
+    be reproduced from it and is abbreviated instead of shown wrongly.
+    """
+    if len(length.children) == 1 and isinstance(length.children[0], Token):
+        return str(length.children[0])
+    return "..."
 
 
 def _name_to_string(node: Tree) -> str:
