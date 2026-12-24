@@ -107,7 +107,7 @@ struct_decl: "STRUCT"i ATTRIBUTE? var_decl* "END_STRUCT"i
 code_body: "BEGIN"i stmt_list
          | stmt_list
 
-stmt_list: stmt*
+stmt_list: (stmt | jump_label)*
 
 
 // ─── DB Body ─────────────────────────────────────────────────
@@ -134,6 +134,7 @@ db_assign: expr ":=" expr ";"
      | return_stmt ";"
      | exit_stmt ";"
      | continue_stmt ";"
+     | goto_stmt ";"
      | simple_stmt ";"
      | ";"
      | ATTRIBUTE
@@ -152,7 +153,12 @@ else_clause: "ELSE"i stmt_list
 
 case_stmt: "CASE"i expr "OF"i case_branch* else_clause? "END_CASE"i ";"?
 
-case_branch: case_label ("," case_label)* ":" stmt_list
+case_branch: case_label ("," case_label)* ":" case_body
+
+// No jump_label directly in a branch: "name:" here always starts a new
+// branch, so large CASE blocks stay fast to parse. In "1: GOTO l; l: ;" the
+// label is therefore read as a branch too, the grammar can't tell them apart.
+case_body: stmt*  -> stmt_list
 
 ?case_label: expr
            | expr ".." expr  -> case_range
@@ -170,6 +176,12 @@ return_stmt: "RETURN"i
 exit_stmt: "EXIT"i
 
 continue_stmt: "CONTINUE"i
+
+goto_stmt: "GOTO"i LABEL
+
+// Target of a GOTO, e.g. "lbl: #x := 1;". The statement after the colon
+// parses on its own.
+jump_label: LABEL ":"
 
 // TIA Portal sometimes re-echoes the title after END_REGION too, e.g.
 // "REGION Foo ... END_REGION Foo". A pragma may also appear as the first
@@ -289,8 +301,8 @@ param_name: IDENT | QUOTED_IDENT
 //  Terminals
 // ═══════════════════════════════════════════════════════════════
 
-// Assignment operators
-ASSIGN_OP: ":=" | "+=" | "-=" | "*=" | "/="
+// Assignment operators; "?=" is the assignment attempt for references
+ASSIGN_OP: ":=" | "+=" | "-=" | "*=" | "/=" | "?="
 
 // Version number: 0.1, 1.0, etc.
 VERSION_NUM: /\d+\.\d+/
@@ -309,6 +321,10 @@ STRING_TYPE_KW.4: /(?i)\b(?:WSTRING|STRING)\b/
 // identifiers may both start with and contain umlauts (ä/ö/ü/ß), which TIA
 // Portal permits.
 HASH_IDENT: /#[^\W\d]\w*/
+
+// Jump label name: an identifier that isn't a statement keyword, so that
+// "ELSE:" or "GOTO END_IF;" stay errors.
+LABEL: /(?!(?:IF|THEN|ELSIF|ELSE|END_IF|CASE|OF|END_CASE|FOR|TO|BY|DO|END_FOR|WHILE|END_WHILE|REPEAT|UNTIL|END_REPEAT|REGION|END_REGION|NETWORK|END_NETWORK|RETURN|EXIT|CONTINUE|GOTO|BEGIN)\b)[^\W\d]\w*/i
 QUOTED_IDENT: /"[^"]+"/
 IDENT: /[^\W\d]\w*/
 
