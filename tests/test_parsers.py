@@ -804,6 +804,29 @@ END_FUNCTION_BLOCK
     assert doc.diagnostics == []
 
 
+@pytest.mark.parametrize(
+    ("type_name", "literal"),
+    [
+        ("REAL", "REAL#1.0"),
+        ("LREAL", "LREAL#1.0"),
+        ("STRING", "STRING#'x'"),
+        ("WSTRING", "WSTRING#'x'"),
+        ("CHAR", "CHAR#'a'"),
+    ],
+)
+def test_typed_real_string_and_char_literals_parse(type_name, literal):
+    source = f"""\
+FUNCTION_BLOCK "TestFB"
+    VAR
+        Value : {type_name};
+    END_VAR
+    #Value := {literal};
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+
+
 def test_dtl_literal_parses():
     """A DTL# date-and-time literal (e.g. "DTL#1990-01-01-00:00:00") parses,
     not just the DT#/DATE_AND_TIME# variants."""
@@ -824,8 +847,8 @@ END_FUNCTION_BLOCK
 # discard that block's declarations. Without recovery the whole file drops to
 # the regex fallback, which keeps only block names — hover, definition and
 # completion then lose every local variable of the block.
-# "REAL#1.0" is used as the bad statement only because the grammar does not
-# accept it yet (issue #5); any statement-level error would do.
+# "REAL@1.0" is used as the bad statement only to trigger a statement-level
+# syntax error; any invalid statement would do.
 # ---------------------------------------------------------------------------
 
 
@@ -850,7 +873,7 @@ FUNCTION_BLOCK "FB_A"
         speed : Real;
     END_VAR
 BEGIN
-    #speed := REAL#1.0;
+    #speed := REAL@1.0;
     #speed := 2.0;
 END_FUNCTION_BLOCK
 """
@@ -870,7 +893,7 @@ FUNCTION_BLOCK "FB_A"
         speed : Real;
     END_VAR
 BEGIN
-    #speed := REAL#1.0;
+    #speed := REAL@1.0;
 END_FUNCTION_BLOCK
 """
     doc = parse_scl(source, _SCL_URI)
@@ -888,7 +911,7 @@ BEGIN
     #speed := 1.0;
 END_FUNCTION_BLOCK
 """
-    broken = clean.replace("1.0;", "REAL#1.0;")
+    broken = clean.replace("1.0;", "REAL@1.0;")
     good = parse_scl(clean, _SCL_URI).blocks[0]
     recovered = parse_scl(broken, _SCL_URI).blocks[0]
     assert recovered.var_sections == good.var_sections
@@ -903,7 +926,7 @@ FUNCTION "FC_A" : Void
         a : Int;
     END_VAR
 BEGIN
-    #a := REAL#1.0;
+    #a := REAL@1.0;
 END_FUNCTION
 
 FUNCTION_BLOCK "FB_B"
@@ -911,7 +934,7 @@ FUNCTION_BLOCK "FB_B"
         b : Real;
     END_VAR
 BEGIN
-    #b := LREAL#2.0;
+    #b := LREAL@2.0;
 END_FUNCTION_BLOCK
 """
     doc = parse_scl(source, _SCL_URI)
@@ -930,7 +953,7 @@ FUNCTION_BLOCK "FB_A"
     END_VAR
     { S7_Language := 'SCL' }
     NETWORK
-        #speed := REAL#1.0;
+        #speed := REAL@1.0;
     END_NETWORK
 END_FUNCTION_BLOCK
 """
@@ -950,7 +973,7 @@ FUNCTION_BLOCK "FB_A"
     END_VAR
 BEGIN
     #text := 'BEGIN END_VAR';
-    #speed := REAL#1.0; // END_FUNCTION_BLOCK
+    #speed := REAL@1.0; // END_FUNCTION_BLOCK
     (* END_FUNCTION_BLOCK *)
     { note := 'END_FUNCTION_BLOCK' }
     #speed := 2.0;
@@ -996,7 +1019,7 @@ FUNCTION_BLOCK "FB_A"
         speed : Real;
     END_VAR
 BEGIN
-    #speed := REAL#1.0;
+    #speed := REAL@1.0;
     #speed := 2.0;
 END_FUNCTION_BLOCK
 """
@@ -1034,7 +1057,7 @@ FUNCTION_BLOCK "FB_A"
         a : Int;
     END_VAR
 BEGIN
-    #a := REAL#1.0;
+    #a := REAL@1.0;
 
 FUNCTION_BLOCK "FB_B"
     VAR
@@ -1094,7 +1117,7 @@ FUNCTION_BLOCK "FB_A"
     END_VAR
 BEGIN
     REGION Begin of cycle: reset Var values
-        #speed := REAL#1.0;
+        #speed := REAL@1.0;
     END_REGION Begin of cycle: reset Var values
 END_FUNCTION_BLOCK
 """
