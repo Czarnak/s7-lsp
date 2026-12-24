@@ -827,6 +827,60 @@ END_FUNCTION_BLOCK
     assert doc.diagnostics == []
 
 
+@pytest.mark.parametrize(
+    "literal",
+    [
+        pytest.param("'it$'s'", id="escaped-quote"),
+        pytest.param("'$'Text$''", id="escaped-quote-at-both-ends"),
+        pytest.param("'it''s'", id="doubled-quote"),
+        pytest.param("'100$$'", id="escaped-dollar-before-closing-quote"),
+        pytest.param("'$$$''", id="escaped-dollar-then-escaped-quote"),
+        pytest.param("'a$Nb$$c$Td$27'", id="other-escapes"),
+        pytest.param("''", id="empty"),
+        pytest.param("STRING#'it$'s'", id="typed-string"),
+        pytest.param("WSTRING#'100$$'", id="typed-wstring"),
+        pytest.param("CHAR#'$''", id="typed-char"),
+    ],
+)
+def test_string_escapes_parse(literal):
+    """A "$" escapes the character after it, so "$'" does not end the string and
+    "$$'" does. The second assignment catches a string that ends too late."""
+    source = f"""\
+FUNCTION_BLOCK "FB_Esc"
+VAR
+    s : String;
+END_VAR
+BEGIN
+    #s := {literal};
+    #s := 'next';
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    literals = [str(t) for t in doc.tree.scan_values(lambda v: v.type in ("STRING", "TYPED_STRING"))]
+    assert literals == [literal, "'next'"]
+
+
+def test_escaped_quote_does_not_misplace_recovery():
+    """Catches: the recovery scanner ending a string at an escaped quote, and
+    taking a keyword in the rest of that string for the end of the block."""
+    source = """\
+FUNCTION_BLOCK "FB_A"
+    VAR
+        text : String;
+        speed : Real;
+    END_VAR
+BEGIN
+    #speed := REAL@1.0;
+    #text := 'it$'s END_FUNCTION_BLOCK';
+    #speed := REAL@2.0;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert _var_names(doc.blocks[0]) == ["text", "speed"]
+    assert len(_errors(doc)) == 1
+
+
 def test_dtl_literal_parses():
     """A DTL# date-and-time literal (e.g. "DTL#1990-01-01-00:00:00") parses,
     not just the DT#/DATE_AND_TIME# variants."""

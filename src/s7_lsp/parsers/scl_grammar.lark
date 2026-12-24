@@ -345,7 +345,7 @@ TYPED_INT.3: /(?i)(?:SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT|BYTE|WORD|DWORD|L
 TYPED_REAL.3: /(?i)(?:LREAL|REAL)#[+-]?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?/
 
 // Typed string and character: STRING#'text', WSTRING#'text', CHAR#'x'
-TYPED_STRING.3: /(?i)(?:WSTRING|STRING|CHAR)#'[^']*(?:''[^']*)*'/
+TYPED_STRING.3: /(?i)(?:WSTRING|STRING|CHAR)#'(?:[^'$]|\$[\s\S]|'')*'/
 
 // Time literals: T#5s, LT#1h30m500ms, TIME#-5d3h, LTIME#100us, T#1.5s
 // Single regex to avoid lark (?i) flag issues when combining alternatives
@@ -380,8 +380,10 @@ INTEGER: /\d[\d_]*/
 
 // ─── Strings ─────────────────────────────────────────────────
 
-// SCL strings use single quotes; '' is the escape for a literal quote
-STRING: /'[^']*(?:''[^']*)*'/
+// SCL strings use single quotes. "$" escapes the character after it, so $' is a
+// quote inside the string and $$ a dollar sign; a doubled '' is accepted too.
+// Keep in sync with TYPED_STRING above and _NON_CODE in scl_parser.py.
+STRING: /'(?:[^'$]|\$[\s\S]|'')*'/
 
 // ─── Attributes ──────────────────────────────────────────────
 
