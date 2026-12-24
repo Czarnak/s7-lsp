@@ -273,7 +273,7 @@ param_name: IDENT | QUOTED_IDENT
 ?variable_ref: HASH_IDENT    -> local_var
              | "#" QUOTED_IDENT -> local_var_quoted
              | QUOTED_IDENT   -> global_ref
-             | IDENT          -> ident_ref
+             | VAR_NAME       -> ident_ref
 
 // Name used in declarations (block name, type name)
 ?name_ref: QUOTED_IDENT      -> quoted_name
@@ -327,6 +327,12 @@ HASH_IDENT: /#[^\W\d]\w*/
 LABEL: /(?!(?:IF|THEN|ELSIF|ELSE|END_IF|CASE|OF|END_CASE|FOR|TO|BY|DO|END_FOR|WHILE|END_WHILE|REPEAT|UNTIL|END_REPEAT|REGION|END_REGION|NETWORK|END_NETWORK|RETURN|EXIT|CONTINUE|GOTO|BEGIN)\b)[^\W\d]\w*/i
 QUOTED_IDENT: /"[^"]+"/
 IDENT: /[^\W\d]\w*/
+
+// Unprefixed variable or constant name: an identifier that isn't a closing
+// keyword. If "END_IF;" could also be a variable used as a statement, every IF
+// in a CASE with named branches would stay open as a second reading (the next
+// "name:" being a jump label inside it) and parsing would become quadratic.
+VAR_NAME: /(?!END_(?:IF|CASE|FOR|WHILE|REPEAT|REGION|NETWORK)\b)[^\W\d]\w*/i
 
 // ─── Numeric Literals ────────────────────────────────────────
 
