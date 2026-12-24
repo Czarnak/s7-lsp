@@ -245,8 +245,9 @@ network_block: ATTRIBUTE? "NETWORK"i stmt_list "END_NETWORK"i
 
 // Bit-select access on a WORD/DWORD/etc. tag, e.g. "myWord.%X0"
 // HASH_IDENT / "#" QUOTED_IDENT cover member access like ".#Delete" and
-// ".#"1"" seen in real exports.
-member: IDENT | QUOTED_IDENT | BIT_ACCESS | HASH_IDENT | "#" QUOTED_IDENT
+// ".#"1"" seen in real exports. DB_ADDRESS covers a DB_ANY parameter, whose
+// data is only reachable by address, e.g. "#myDbAny.%DBW2".
+member: IDENT | QUOTED_IDENT | BIT_ACCESS | DB_ADDRESS | HASH_IDENT | "#" QUOTED_IDENT
 
 expr_list: expr ("," expr)*
 
@@ -263,6 +264,7 @@ param_name: IDENT | QUOTED_IDENT
 // ─── Atoms ───────────────────────────────────────────────────
 
 ?atom: variable_ref
+     | ABS_ADDRESS           -> abs_address
      | literal
      | "(" expr ")"          -> paren_expr
      // Empty-parens default initializer, e.g. "Field := ();"
@@ -353,6 +355,14 @@ TIME_LITERAL.3: /(?i)(?:LTIME#|LT#|TIME#|T#)[+-]?(?:\d[\d_]*(?:\.\d[\d_]*)?(?:ms
 
 // Bit-select access, e.g. "myWord.%X0" — index of a WORD/DWORD/etc.
 BIT_ACCESS: /%X\d+/
+
+// Absolute addresses, with ":P" for direct I/O access:
+//   %MW10, %I0.0:P, %Q1.7  - bit memory, inputs and outputs (E/A: German I/Q)
+//   %DB1.DBW2, %DB1.DBX0.0 - inside a data block; %DB1 alone is the block itself
+//   %T5, %C3               - S5 timers and counters (Z: German C)
+// A bit needs a bit number from 0 to 7, wider accesses must not have one.
+ABS_ADDRESS: /(?i)%(?:[IQMEA](?:X?\d+\.[0-7]|[BWD]\d+(?!\.\d))(?::P)?|DB\d+(?:\.DB(?:X\d+\.[0-7]|[BWD]\d+(?!\.\d))|(?!\.DB[XBWD]\d))|[TCZ]\d+)\b/
+DB_ADDRESS: /(?i)%DB(?:X\d+\.[0-7]|[BWD]\d+(?!\.\d))\b/
 
 // Date: D#2024-01-15, DATE#2024-01-15
 DATE_LITERAL.3: /(?i)(?:LDATE#|LD#|DATE#|D#)\d{4}-\d{2}-\d{2}/

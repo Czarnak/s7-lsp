@@ -507,6 +507,88 @@ END_FUNCTION_BLOCK
     assert doc.diagnostics == []
 
 
+def _parse_statements(body: str):
+    return parse_scl(
+        f"""\
+FUNCTION_BLOCK "FB_Abs"
+    VAR
+        x : Int;
+        db : DB_ANY;
+    END_VAR
+BEGIN
+    {body}
+END_FUNCTION_BLOCK
+""",
+        _SCL_URI,
+    )
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "%MW10",
+        "%M10.1",
+        "%MX10.1",
+        "%IB4",
+        "%QD40",
+        "%EW4",
+        "%A1.0",
+        "%IW2:P",
+        "%Q0.7:P",
+        "%DB1.DBW2",
+        "%DB1.DBX0.0",
+        "%DB1.DBB1",
+        "%DB1.DBD4",
+        "%db1.dbw2",
+        "%DB1",
+        "%T5",
+        "%C3",
+    ],
+)
+def test_absolute_address_parses(address):
+    """An absolute address is one operand, usable on both sides of an assignment."""
+    doc = _parse_statements(f"{address} := 5; #x := {address} + 1;")
+    assert doc.diagnostics == []
+    assert _var_names(doc.blocks[0]) == ["x", "db"]
+    operands = [str(node.children[0]) for node in doc.tree.find_data("abs_address")]
+    assert operands == [address, address]
+
+
+def test_absolute_address_in_expressions_parses():
+    """Addresses next to operators, brackets and call arguments."""
+    doc = _parse_statements(
+        """IF %M0.0 AND NOT %I0.1:P OR (%MW2 > 10) THEN
+        "FC_Scale"(IN := %IW4, OUT => %MD20);
+        "DB_Data".values[%MW6] := %MW8/2;
+    END_IF;"""
+    )
+    assert doc.diagnostics == []
+
+
+def test_absolute_address_in_db_any_parses():
+    """A DB_ANY parameter takes the address inside the DB as a member."""
+    doc = _parse_statements("#x := #db.%DBW2; #db.%DBX30.0 := TRUE;")
+    assert doc.diagnostics == []
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        pytest.param("%M10", id="bit-without-bit-number"),
+        pytest.param("%M10.8", id="bit-number-out-of-range"),
+        pytest.param("%MW10.1", id="word-with-bit-number"),
+        pytest.param("%DB1.DBX0", id="db-bit-without-bit-number"),
+        pytest.param("%MW", id="no-number"),
+        pytest.param("%KW1", id="unknown-area"),
+        pytest.param("%DBW2", id="db-address-without-db"),
+    ],
+)
+def test_malformed_absolute_address_is_reported(address):
+    """Catches: an address pattern loose enough to hide a typing mistake."""
+    doc = _parse_statements(f"#x := {address};")
+    assert len(_errors(doc)) == 1
+
+
 def test_empty_statement_parses():
     """A bare semicolon with no expression (a no-op statement) parses,
     e.g. an intentionally-empty ELSIF branch."""
