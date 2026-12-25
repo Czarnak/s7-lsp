@@ -34,21 +34,6 @@ def _symbol_to_location(symbol: Symbol) -> lsp.Location:
     )
 
 
-def _strip_sigil(token: str) -> str:
-    """Strip leading '#' or surrounding '"..."' from a chain token.
-
-    Examples:
-        '#myVar'  -> 'myVar'
-        '"MyDB"'  -> 'MyDB'
-        'plain'   -> 'plain'
-    """
-    if token.startswith("#"):
-        return token[1:]
-    if token.startswith('"') and token.endswith('"') and len(token) >= 2:
-        return token[1:-1]
-    return token
-
-
 def get_definition(
     document: ParsedDocument,
     position: lsp.Position,
@@ -88,9 +73,7 @@ def get_definition(
 
     # Step 2: Member-access chain (e.g. "DB_Motor".Speed or #struct.field).
     if len(word_info.chain) > 1:
-        # Strip sigils from each segment before passing to resolve_member_chain.
-        clean_parts = [_strip_sigil(seg) for seg in word_info.chain]
-        resolved = scope_manager.resolve_member_chain(clean_parts, document.uri, position.line)
+        resolved = scope_manager.resolve_member_chain(word_info.chain, document.uri, position.line)
         if resolved is not None:
             return _symbol_to_location(resolved)
         # Fall through — chain resolution may fail for the root segment; do not

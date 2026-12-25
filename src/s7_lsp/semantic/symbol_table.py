@@ -9,9 +9,17 @@ Provides:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
-from s7_lsp.ast_nodes import BlockDeclaration, BlockKind, VarSectionKind
+from s7_lsp.ast_nodes import BlockDeclaration, BlockKind, VarDeclaration, VarSectionKind
+
+# The parser puts these in front of the type an array or reference is made of.
+# They can repeat: "ARRAY OF REF_TO Motor".
+WRAPPER_PREFIX_RE = re.compile(r"^(?:ARRAY OF |REF_TO )+")
+
+# Section kind of a structure field, which has no VAR section of its own.
+STRUCT_FIELD = "STRUCT field"
 
 # ─── Symbol Dataclasses ───────────────────────────────────────
 
@@ -35,11 +43,12 @@ class Symbol:
 
 @dataclass(frozen=True)
 class VariableSymbol(Symbol):
-    """A variable declaration within a block's VAR section."""
+    """A variable in a block's VAR section, or a field of a structure."""
 
     type_name: str = ""
-    section_kind: str = "VAR"  # one of the VAR* section kind strings
+    section_kind: str = "VAR"  # one of the VAR* section kind strings, or STRUCT_FIELD
     block_name: str = ""
+    fields: tuple[VariableSymbol, ...] = ()  # Fields of an inline STRUCT
 
 
 @dataclass(frozen=True)
@@ -50,7 +59,7 @@ class BlockSymbol(Symbol):
     return_type: str | None = None
     # VAR_INPUT + VAR_OUTPUT + VAR_IN_OUT variables only
     parameters: tuple[VariableSymbol, ...] = field(default_factory=tuple)
-    # All variables across all VAR sections
+    # All variables across all VAR sections, or the fields of a TYPE
     all_variables: tuple[VariableSymbol, ...] = field(default_factory=tuple)
 
 
@@ -217,6 +226,18 @@ class SymbolTable:
         """Return the block/type referenced by a variable's type name."""
         return self.lookup_block(variable.type_name)
 
+    def get_members(self, variable: VariableSymbol) -> tuple[VariableSymbol, ...]:
+        """Return what can follow *variable* after a dot.
+
+        These are the fields of its inline STRUCT, or the variables of the block
+        or type it is declared with. For an array or reference, they are the
+        members of one element or of the variable it points to.
+        """
+        if variable.fields:
+            return variable.fields
+        block = self.lookup_block(WRAPPER_PREFIX_RE.sub("", variable.type_name))
+        return block.all_variables if block is not None else ()
+
     # ── Legacy helpers (kept for backward compatibility) ──────
 
     def clear(self) -> None:
@@ -239,8 +260,11 @@ class SymbolTable:
         r = block.range
         block_kind_str = _BLOCK_KIND_NAMES.get(block.kind, str(block.kind))
 
-        # Build variable symbols for each VAR section.
-        all_vars: list[VariableSymbol] = []
+        # A TYPE has fields, every other block has VAR sections.
+        all_vars: list[VariableSymbol] = [
+            self._build_variable_symbol(uri, block.name, STRUCT_FIELD, decl)
+            for decl in block.fields
+        ]
         param_vars: list[VariableSymbol] = []
 
         for section in block.var_sections:
@@ -248,19 +272,7 @@ class SymbolTable:
             is_param_section = section.kind in _PARAMETER_SECTION_KINDS
 
             for decl in section.declarations:
-                dr = decl.range
-                var_sym = VariableSymbol(
-                    name=decl.name,
-                    kind="variable",
-                    definition_uri=uri,
-                    definition_range_start_line=dr.start.line,
-                    definition_range_start_char=dr.start.character,
-                    definition_range_end_line=dr.end.line,
-                    definition_range_end_char=dr.end.character,
-                    type_name=decl.type_name,
-                    section_kind=section_kind_str,
-                    block_name=block.name,
-                )
+                var_sym = self._build_variable_symbol(uri, block.name, section_kind_str, decl)
                 all_vars.append(var_sym)
                 if is_param_section:
                     param_vars.append(var_sym)
@@ -277,4 +289,26 @@ class SymbolTable:
             return_type=block.return_type,
             parameters=tuple(param_vars),
             all_variables=tuple(all_vars),
+        )
+
+    def _build_variable_symbol(
+        self, uri: str, block_name: str, section_kind: str, decl: VarDeclaration
+    ) -> VariableSymbol:
+        """Construct a :class:`VariableSymbol`, including the fields of an inline STRUCT."""
+        r = decl.range
+        return VariableSymbol(
+            name=decl.name,
+            kind="variable",
+            definition_uri=uri,
+            definition_range_start_line=r.start.line,
+            definition_range_start_char=r.start.character,
+            definition_range_end_line=r.end.line,
+            definition_range_end_char=r.end.character,
+            type_name=decl.type_name,
+            section_kind=section_kind,
+            block_name=block_name,
+            fields=tuple(
+                self._build_variable_symbol(uri, block_name, STRUCT_FIELD, field_decl)
+                for field_decl in decl.fields
+            ),
         )

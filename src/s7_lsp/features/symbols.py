@@ -145,7 +145,8 @@ def _block_to_symbol(block: BlockDeclaration) -> lsp.DocumentSymbol:
     if block.version:
         detail += f" v{block.version}"
 
-    children = []
+    # A TYPE has fields, every other block has VAR sections.
+    children = [_var_decl_to_symbol(decl) for decl in block.fields]
     for section in block.var_sections:
         section_symbol = _var_section_to_symbol(section)
         children.append(section_symbol)
@@ -180,7 +181,7 @@ def _var_section_to_symbol(section: VarSection) -> lsp.DocumentSymbol:
 
 
 def _var_decl_to_symbol(decl: VarDeclaration) -> lsp.DocumentSymbol:
-    """Convert a variable declaration to a DocumentSymbol."""
+    """Convert a variable or field to a DocumentSymbol, with its own fields nested."""
     decl_range = _to_lsp_range(decl.range)
 
     return lsp.DocumentSymbol(
@@ -189,6 +190,7 @@ def _var_decl_to_symbol(decl: VarDeclaration) -> lsp.DocumentSymbol:
         kind=lsp.SymbolKind.Variable,
         range=decl_range,
         selection_range=decl_range,
+        children=[_var_decl_to_symbol(child) for child in decl.fields] or None,
     )
 
 

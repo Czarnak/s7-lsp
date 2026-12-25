@@ -4,7 +4,7 @@ Provides:
 - Visible variable lookup based on cursor position
 - Block-at-position delegation
 - Name resolution with local scope priority over global scope
-- Dotted member chain resolution (e.g. "MyDB.field")
+- Member path resolution of any length (e.g. "MyDB".motor.speed)
 """
 
 from __future__ import annotations
@@ -103,48 +103,51 @@ class ScopeManager:
         return None
 
     def resolve_member_chain(self, parts: list[str], uri: str, position_line: int) -> Symbol | None:
-        """Resolve a dotted reference such as ``["MyDB", "field"]``.
+        """Resolve a member path such as ``["#motor", "gear", "ratio"]``.
 
-        Resolution strategy:
+        The first part is a variable of the enclosing block or a global block.
+        Its sigil decides which: ``#motor`` is always the variable and
+        ``"Motor"`` always the block. Without a sigil the variable wins, as in
+        :meth:`resolve_name`. Every further part is looked up in the members of
+        the part before it.
 
-        * The first part is resolved as a block name (global scope).  If
-          found, the second part is looked up as a variable (field) inside
-          that block and returned.
-        * If the first part is a local variable whose ``type_name`` names a
-          known block, the second part is looked up as a variable in that
-          block instead.
-        * Returns ``None`` if resolution fails at any step.
-
-        Only two-part chains are currently supported. Longer chains are not
-        resolved and return ``None``.
+        Returns ``None`` if any part is unknown, or for fewer than two parts.
 
         Parameters
         ----------
         parts:
-            Ordered list of identifier segments (e.g. ``["MyDB", "field"]``).
+            Ordered list of identifier segments, with or without their sigils.
         uri:
             Document URI.
         position_line:
             Zero-based line number of the cursor.
         """
-        if not parts or len(parts) < 2:
+        if len(parts) < 2:
             return None
 
-        first, second = parts[0], parts[1]
+        head, *member_names = parts
+        name = _strip_sigils(head)
+        root: Symbol | None
+        if head.startswith('"'):
+            root = self._symbol_table.lookup_block(name)
+        else:
+            root = self.resolve_name(name, uri, position_line)
+            if head.startswith("#") and isinstance(root, BlockSymbol):
+                return None
 
-        # Strategy A: first part is a block name.
-        owning_block = self._symbol_table.lookup_block(first)
-        if owning_block is not None:
-            return self._symbol_table.lookup_variable(second, owning_block.name)
+        for member_name in member_names:
+            if isinstance(root, BlockSymbol):
+                members = root.all_variables
+            elif isinstance(root, VariableSymbol):
+                members = self._symbol_table.get_members(root)
+            else:
+                return None
+            wanted = _strip_sigils(member_name).lower()
+            root = next((m for m in members if m.name.lower() == wanted), None)
 
-        # Strategy B: first part is a local variable whose type is a block.
-        block = self._symbol_table.get_block_at(uri, position_line)
-        if block is not None:
-            var = self._symbol_table.lookup_variable_in_block(first, block)
-            if var is not None:
-                # Use the variable's type_name as the block name.
-                type_block = self._symbol_table.lookup_block(var.type_name)
-                if type_block is not None:
-                    return self._symbol_table.lookup_variable(second, type_block.name)
+        return root
 
-        return None
+
+def _strip_sigils(token: str) -> str:
+    """Return the bare name of ``#name``, ``"name"`` or ``#"name"``."""
+    return token.removeprefix("#").strip('"')
