@@ -26,7 +26,7 @@ from s7_lsp.ast_nodes import (
     VarSectionKind,
 )
 from s7_lsp.parsers.scl_parser import mask_non_code
-from s7_lsp.semantic.symbol_table import SymbolTable
+from s7_lsp.semantic.symbol_table import WRAPPER_PREFIX_RE, SymbolTable
 from s7_lsp.semantic.type_checker import is_builtin_type
 
 # Pattern to match #identifier usage in SCL source bodies.
@@ -37,10 +37,6 @@ _HASH_IDENT_RE = re.compile(r"(?<!\w)#([A-Za-z_]\w*)")
 
 # Pattern to match assignment to a hash-prefixed variable: #varName :=
 _HASH_ASSIGN_RE = re.compile(r"#([A-Za-z_]\w*)\s*:=")
-
-# The parser puts these in front of the type an array or reference is made of.
-# They can repeat: "ARRAY OF REF_TO Motor".
-_WRAPPER_PREFIX_RE = re.compile(r"^(?:ARRAY OF |REF_TO )+")
 
 # Type name the parser gives an inline structure, which has no name to look up.
 _INLINE_STRUCT = "STRUCT"
@@ -166,7 +162,7 @@ def _check_undeclared_type_references(
 
     for path, decl in _with_fields(declarations):
         # An array or reference is as known as the type it is made of.
-        type_name = _WRAPPER_PREFIX_RE.sub("", decl.type_name.strip())
+        type_name = WRAPPER_PREFIX_RE.sub("", decl.type_name.strip())
 
         # Compare the whole name: a type may be called "StructFoo". The fields
         # of the structure come up on their own.

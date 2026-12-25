@@ -50,6 +50,8 @@ class WordInfo:
         end_char:   0-based character offset of the word end (exclusive).
         chain:      For member-access chains the full token list, e.g.
                     ['#struct', 'field'] when cursor is on 'field' in '#struct.field'.
+                    Array indexes and '^' are left out, so '#list[1]^.field'
+                    gives ['#list', 'field'].
                     For simple identifiers this is a list with just the full token
                     (prefix + word) or the word alone when no prefix.
     """
@@ -92,10 +94,36 @@ def _ident_start(row: str, col: int) -> int:
     return start
 
 
+def _skip_suffixes_left(row: str, pos: int) -> int:
+    """Walk left from pos over any array indexes and dereferences.
+
+    From the last character of ``#list[#i + 1]^`` this returns the position of
+    the ``t``. Returns -1 when an index has no opening bracket on this line.
+    """
+    while pos >= 0 and row[pos] in "]^":
+        if row[pos] == "]":
+            depth = 0
+            in_quotes = False  # a quoted name may contain brackets
+            while pos >= 0:
+                ch = row[pos]
+                if ch == '"':
+                    in_quotes = not in_quotes
+                elif not in_quotes and ch == "]":
+                    depth += 1
+                elif not in_quotes and ch == "[":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                pos -= 1
+        pos -= 1
+    return pos
+
+
 def _collect_chain_left(row: str, token_start: int) -> list[str]:
     """Walk left from token_start collecting dot-separated tokens.
 
-    Returns the list of preceding tokens in order (leftmost first).
+    Returns the list of preceding tokens in order (leftmost first). Array
+    indexes and dereferences are left out: ``#list[1]^.speed`` gives ``#list``.
     token_start is the character index of the first character of the current
     token (already including any '#' prefix).
     """
@@ -103,33 +131,22 @@ def _collect_chain_left(row: str, token_start: int) -> list[str]:
     left = token_start - 1
 
     while left >= 0 and row[left] == ".":
-        left -= 1  # skip '.'
-        if left < 0:
+        end = _skip_suffixes_left(row, left - 1)
+        if end < 0:
             break
-        if row[left] == '"':
+        if row[end] == '"':
             # Quoted segment: find opening quote
-            open_q = row.rfind('"', 0, left)
-            if open_q == -1:
+            start = row.rfind('"', 0, end)
+            if start == -1:
                 break
-            seg = row[open_q : left + 1]
-            segments.insert(0, seg)
-            left = open_q - 1
         else:
-            # Plain or hash-prefixed ident
-            seg_end = left + 1
-            while left >= 0 and (row[left].isalnum() or row[left] == "_"):
-                left -= 1
-            seg_body_start = left + 1
-            seg_word = row[seg_body_start:seg_end]
-            if not seg_word:
+            start = _ident_start(row, end + 1)
+            if start > end:
                 break
-            if seg_body_start > 0 and row[seg_body_start - 1] == "#":
-                seg = f"#{seg_word}"
-                left = seg_body_start - 2
-            else:
-                seg = seg_word
-                left = seg_body_start - 1
-            segments.insert(0, seg)
+        if start > 0 and row[start - 1] == "#":
+            start -= 1
+        segments.insert(0, row[start : end + 1])
+        left = start - 1
 
     return segments
 

@@ -27,7 +27,7 @@ Phases 1 through 4 from the product roadmap are complete: syntax support, semant
 - **Workspace symbols** — search across all open files, including resource entries
 - **Go-to-definition** — jump to variable, block, DB field, and type declarations across open documents
 - **Find references** — locate symbol usages outside comments and string literals, with optional inclusion of declarations
-- **Hover** — variable, block, and built-in type information at the cursor
+- **Hover** — variable, member (such as `#motor.gear.ratio`), block, and built-in type information at the cursor
 - **Auto-completion** — keywords, variables, built-in types, UDTs, named parameters, block names, and member access
 - **Resource file support** — `.s7res` parsing, diagnostics, and symbol indexing for `MLC_` entries
 

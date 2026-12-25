@@ -6,7 +6,7 @@ at a cursor position.
 Logic:
 - Hash-prefixed identifier (#var): resolve to VariableSymbol, show type + section kind
 - Double-quoted identifier ("Block"): resolve to BlockSymbol, show block signature
-- Member chain (struct.field): resolve chain to VariableSymbol, show type info
+- Member path (#struct.field, any length): resolve it to VariableSymbol, show type info
 - Plain identifier: check built-in type first, then try scope resolution
 """
 
@@ -17,7 +17,12 @@ from lsprotocol import types as lsp
 from s7_lsp.ast_nodes import ParsedDocument
 from s7_lsp.features.utils import word_at_position
 from s7_lsp.semantic.scope import ScopeManager
-from s7_lsp.semantic.symbol_table import BlockSymbol, SymbolTable, VariableSymbol
+from s7_lsp.semantic.symbol_table import (
+    STRUCT_FIELD,
+    BlockSymbol,
+    SymbolTable,
+    VariableSymbol,
+)
 from s7_lsp.semantic.type_info import get_type_hover_text
 
 
@@ -33,7 +38,9 @@ def _make_hover(markdown_text: str) -> lsp.Hover:
 
 def _format_variable_hover(var: VariableSymbol) -> str:
     """Format a VariableSymbol into a markdown hover string."""
-    return f"**#{var.name}** : {var.type_name} ({var.section_kind})"
+    # A field is written after a dot, so it has no '#'.
+    sigil = "" if var.section_kind == STRUCT_FIELD else "#"
+    return f"**{sigil}{var.name}** : {var.type_name} ({var.section_kind})"
 
 
 def _format_block_hover(block: BlockSymbol) -> str:
@@ -95,6 +102,17 @@ def get_hover(
     if symbol_table is not None:
         scope_manager = ScopeManager(symbol_table)
 
+    # ── Member path: #motor.speed, "DB".field ─────────────────
+    # A member never falls through to the lookups below. They would find an
+    # unrelated variable, block or built-in type that has the same name.
+    if len(word_info.chain) > 1:
+        if scope_manager is None:
+            return None
+        sym = scope_manager.resolve_member_chain(word_info.chain, document.uri, position.line)
+        if isinstance(sym, VariableSymbol):
+            return _make_hover(_format_variable_hover(sym))
+        return None
+
     # ── Hash-prefixed identifier: #localVar ───────────────────
     if word_info.prefix == "#":
         if scope_manager is None:
@@ -108,40 +126,10 @@ def get_hover(
     if word_info.prefix == '"':
         if symbol_table is None:
             return None
-        # Check if this is a member chain ("DB".field) — resolve chain instead
-        if len(word_info.chain) > 1 and scope_manager is not None:
-            # Strip quote wrappers from chain segments for member resolution
-            parts = []
-            for seg in word_info.chain:
-                if seg.startswith('"') and seg.endswith('"'):
-                    parts.append(seg[1:-1])
-                elif seg.startswith("#"):
-                    parts.append(seg[1:])
-                else:
-                    parts.append(seg)
-            sym = scope_manager.resolve_member_chain(parts, document.uri, position.line)
-            if isinstance(sym, VariableSymbol):
-                return _make_hover(_format_variable_hover(sym))
-        # Simple block name lookup
         block = symbol_table.lookup_block(word_info.word)
         if block is not None:
             return _make_hover(_format_block_hover(block))
         return None
-
-    # ── Member chain: struct.field (len > 1) ──────────────────
-    if len(word_info.chain) > 1 and scope_manager is not None:
-        # Strip sigils for resolution
-        parts = []
-        for seg in word_info.chain:
-            if seg.startswith('"') and seg.endswith('"'):
-                parts.append(seg[1:-1])
-            elif seg.startswith("#"):
-                parts.append(seg[1:])
-            else:
-                parts.append(seg)
-        sym = scope_manager.resolve_member_chain(parts, document.uri, position.line)
-        if isinstance(sym, VariableSymbol):
-            return _make_hover(_format_variable_hover(sym))
 
     # ── Plain identifier: built-in type or scope resolution ───
     # 1. Check built-in type first (case-insensitive)
