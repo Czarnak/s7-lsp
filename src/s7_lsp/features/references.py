@@ -78,7 +78,9 @@ def get_references(
         else:
             pattern = re.compile(r"\b" + re.escape(symbol.name) + r"\b", re.IGNORECASE)
 
-        locations = _find_occurrences(target_source, pattern, target_uri)
+        locations = _find_occurrences(
+            target_source, pattern, target_uri, quoted_identifier=symbol.name
+        )
 
         if include_declaration:
             decl_location = _symbol_location(symbol)

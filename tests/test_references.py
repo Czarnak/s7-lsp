@@ -394,3 +394,61 @@ def test_block_references_preserve_quoted_identifiers(parsed_doc_a, symbol_table
         start = lines[line].index(name)
         expected.append((line, start, start + len(name)))
     assert found == expected
+
+
+def test_references_preserve_quoted_db_variable():
+    source = """\
+DATA_BLOCK "RandomDB"
+   VAR
+      "1" : Int;
+   END_VAR
+BEGIN
+   "1" := 3;
+END_DATA_BLOCK
+
+FUNCTION_BLOCK "FB_Test"
+   VAR
+      x : Int;
+   END_VAR
+BEGIN
+   #x := "RandomDB"."1";
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _URI_A)
+    symbols = SymbolTable()
+    symbols.add_from_document(_URI_A, doc.blocks)
+
+    result = get_references(doc, _pos(2, 7), source, symbols)
+    expected = [(2, 7, 8), (5, 4, 5), (13, 21, 22)]
+    assert [
+        (loc.range.start.line, loc.range.start.character, loc.range.end.character) for loc in result
+    ] == expected
+
+
+def test_references_preserve_quoted_local_variable():
+    source = """\
+FUNCTION_BLOCK "FB_Quoted"
+   VAR
+      "my var" : Int;
+      note : String;
+   END_VAR
+BEGIN
+   #"my var" := 3;
+   (* #"my var" := 4; *)
+   #note := 'my var';
+   #note := 'http://plc'; #"my var" := 5;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _URI_A)
+    symbols = SymbolTable()
+    symbols.add_from_document(_URI_A, doc.blocks)
+    expected = []
+    for line in (2, 6, 9):
+        start = source.splitlines()[line].index('"my var"') + 1
+        expected.append((line, start, start + len("my var")))
+    for cursor in (_pos(2, 7), _pos(6, 6)):
+        result = get_references(doc, cursor, source, symbols)
+        assert [
+            (loc.range.start.line, loc.range.start.character, loc.range.end.character)
+            for loc in result
+        ] == expected
