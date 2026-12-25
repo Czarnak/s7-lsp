@@ -5,11 +5,13 @@ Architecture:
     2. SCLTransformer converts the tree → our AST dataclasses
     3. Parse errors become Diagnostic objects with source positions
 
-We use Earley parser for Phase 1 because:
-    - It handles ambiguous grammars gracefully (SCL has some)
-    - Better error messages than LALR on parse failures
-    - Performance is acceptable for typical PLC files (< 10k lines)
-    - We can switch to LALR later if profiling shows a need
+We use lark's LALR(1) parser with its contextual lexer:
+    - The file is split into tokens first and read in one pass. The whole
+      document is re-parsed on every change, so speed matters most here. The
+      Earley parser used before was 40 to 100 times slower on code.
+    - The lexer only looks for tokens the grammar allows at that point, so a
+      name such as "Type" can still be a member although TYPE is a keyword.
+    - The price is that the grammar must be unambiguous, see scl_grammar.lark.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ import logging
 import re
 from pathlib import Path
 
-from lark import Lark, Token, Tree, UnexpectedCharacters, UnexpectedToken
+from lark import Lark, Token, Transformer, Tree, UnexpectedCharacters, UnexpectedToken
 from lark.exceptions import UnexpectedInput
 
 from s7_lsp.ast_nodes import (
@@ -51,6 +53,35 @@ _GRAMMAR_PATH = Path(__file__).parent / "scl_grammar.lark"
 _parser: Lark | None = None
 
 
+class _CaseBranches(Transformer):
+    """Groups the flat label and statement list of a CASE into branches.
+
+    One token of lookahead can't tell whether a name starts a statement or the
+    next label, so the grammar doesn't nest them (see case_stmt there). Lark runs
+    this while it parses, which avoids a second walk over the finished tree.
+    """
+
+    def case_stmt(self, children: list) -> Tree:
+        selector, *items = children
+        result = [selector]
+        for item in items:
+            if isinstance(item, Tree) and item.data == "case_head":
+                body: Tree = Tree("stmt_list", [])
+                branch: Tree = Tree("case_branch", [*item.children, body], item.meta)
+                result.append(branch)
+            elif isinstance(item, Tree) and item.data == "else_clause":
+                result.append(item)
+            else:
+                # The grammar allows no statement before the first label, so a
+                # branch is always open here. It ends where its last item ends.
+                body.children.append(item)
+                end = item.meta if isinstance(item, Tree) else item
+                branch.meta.end_line = end.end_line
+                branch.meta.end_column = end.end_column
+                branch.meta.end_pos = end.end_pos
+        return Tree("case_stmt", result)
+
+
 def _get_parser() -> Lark:
     """Lazily compile and cache the lark parser."""
     global _parser
@@ -58,8 +89,9 @@ def _get_parser() -> Lark:
         grammar_text = _GRAMMAR_PATH.read_text(encoding="utf-8")
         _parser = Lark(
             grammar_text,
-            parser="earley",
+            parser="lalr",
             start="start",
+            transformer=_CaseBranches(),
             propagate_positions=True,  # Attach line/col to every Tree node
             maybe_placeholders=False,
         )
@@ -93,8 +125,14 @@ def parse_scl(source: str, uri: str = "") -> ParsedDocument:
         try:
             tree = parser.parse(text)
         except UnexpectedInput as e:
-            doc.diagnostics.append(_parse_error_diagnostic(e))
-            region = _statement_region(masked, e.pos_in_stream)
+            diagnostic = _parse_error_diagnostic(e)
+            # Blanking the statements doesn't help when the END keyword itself is
+            # wrong: the same error comes back, and is reported only once.
+            if diagnostic in doc.diagnostics:
+                break
+            doc.diagnostics.append(diagnostic)
+            at_end = isinstance(e, UnexpectedToken) and e.token.type == "$END"
+            region = None if at_end else _statement_region(masked, e.pos_in_stream)
             # A region that is already blank means recovery made no progress.
             if region is None or not text[region[0] : region[1]].strip():
                 break
@@ -485,28 +523,40 @@ def _name_to_string(node: Tree) -> str:
 
 
 def _clean_expected_tokens(expected: set[str]) -> list[str]:
-    """Make lark's expected token names human-readable.
+    """Pick the expected tokens worth showing and make them human-readable.
 
-    Lark reports expected tokens as internal names like '__ANON_0',
-    'IDENT', 'SEMICOLON'. We translate the useful ones.
+    In the middle of an expression nearly every operator is allowed, and listing
+    those helps nobody. If the statement could have ended here, only the token
+    that ends it is shown, e.g. "';'" or "THEN". Otherwise a short list is shown
+    completely and a long one not at all.
     """
-    result: list[str] = []
-    for token in expected:
-        if token.startswith("__ANON_"):
-            continue  # Skip anonymous tokens
-        if token.startswith("$"):
-            continue  # Skip internal rules
-        # Map common terminal names to readable forms
-        readable = {
-            "SEMICOLON": "';'",
-            "IDENT": "identifier",
-            "QUOTED_IDENT": "quoted identifier",
-            "HASH_IDENT": "variable (#name)",
-            "INTEGER": "number",
-            "STRING": "string",
-        }.get(token, token)
-        result.append(readable)
-    return result
+    names = {t for t in expected if not t.startswith(("__ANON_", "$"))}
+    closers = names & _CLOSING_TOKENS
+    if closers:
+        names = closers
+    elif len(names) > _MAX_EXPECTED:
+        return []
+    return sorted({_READABLE_TOKENS.get(name, name) for name in names})
+
+
+# Tokens that end an expression or statement.
+_CLOSING_TOKENS = {"SEMICOLON", "THEN", "DO", "OF", "TO", "RPAR", "RSQB"}
+
+_MAX_EXPECTED = 5
+
+_READABLE_TOKENS = {
+    "SEMICOLON": "';'",
+    "COLON": "':'",
+    "ASSIGN": "':='",
+    "RPAR": "')'",
+    "RSQB": "']'",
+    "IDENT": "identifier",
+    "VAR_NAME": "identifier",
+    "QUOTED_IDENT": "quoted identifier",
+    "HASH_IDENT": "variable (#name)",
+    "INTEGER": "number",
+    "STRING": "string",
+}
 
 
 # ─── Fallback Regex Scanner ──────────────────────────────────

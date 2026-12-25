@@ -46,11 +46,21 @@ def unexpected_token_diagnostic(
     """Convert Lark UnexpectedToken to a parser diagnostic."""
     line = (e.line or 1) - 1
     col = (e.column or 1) - 1
+    if e.token.type == "$END":
+        # Lark puts this token on the last real one, which is underlined instead.
+        return Diagnostic(
+            message="Unexpected end of file",
+            range=Range(Position(line, col), Position(line, col + 1)),
+            severity=1,
+        )
     token = str(e.token) if e.token else "?"
 
     expected = ""
-    if e.expected and clean_expected is not None:
-        clean = clean_expected(e.expected)
+    # LALR merges parser states, so "expected" can name tokens that are not valid
+    # here. "accepts" tries each one and keeps those that are.
+    candidates = e.accepts or e.expected
+    if candidates and clean_expected is not None:
+        clean = clean_expected(candidates)
         if clean:
             expected = f" (expected: {', '.join(sorted(clean)[:5])})"
 
