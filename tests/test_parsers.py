@@ -9,6 +9,7 @@ import pytest
 from lark import Lark
 from lark import logger as lark_logger
 
+from s7_lsp.ast_nodes import VarSectionKind
 from s7_lsp.parsers import scl_parser
 from s7_lsp.parsers.awl_parser import parse_awl
 from s7_lsp.parsers.resource_parser import parse_resource
@@ -1736,3 +1737,70 @@ def test_missing_block_end_is_reported_at_end_of_file():
     assert [d.message for d in doc.diagnostics] == ["Unexpected end of file"]
     assert _errors(doc) == [(2, 11)]
     assert [b.name for b in doc.blocks] == ["F"]
+
+
+# ─── Structure fields (#44) ───────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("prefix", "type_name"),
+    [
+        ("", "STRUCT"),
+        ("Array[0..3] of ", "ARRAY OF STRUCT"),
+        ("REF_TO ", "REF_TO STRUCT"),
+        ("Array[0..3] of REF_TO ", "ARRAY OF REF_TO STRUCT"),
+    ],
+)
+def test_inline_struct_keeps_its_fields(prefix: str, type_name: str):
+    """The fields are stored on the variable, its type name stays the same."""
+    source = f"""\
+FUNCTION_BLOCK "FB"
+VAR_INPUT
+    data : {prefix}STRUCT
+        speed : Int;
+        a, b : STRUCT
+            deep : "Motor";
+        END_STRUCT;
+    END_STRUCT;
+    plain : Int;
+END_VAR
+BEGIN
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source)
+    assert doc.diagnostics == []
+    data, plain = doc.blocks[0].var_sections[0].declarations
+    assert data.type_name == type_name
+    assert [(f.name, f.type_name) for f in data.fields] == [
+        ("speed", "INT"),
+        ("a", "STRUCT"),
+        ("b", "STRUCT"),
+    ]
+    assert data.fields[0].range.start.line == 3
+    assert data.fields[0].section_kind == VarSectionKind.VAR_INPUT
+    for nested in data.fields[1:]:
+        assert [(f.name, f.type_name) for f in nested.fields] == [("deep", "Motor")]
+    assert plain.fields == []
+
+
+def test_type_keeps_its_fields():
+    """The fields of a TYPE are stored on the block, not as a VAR section."""
+    source = """\
+TYPE "Motor"
+STRUCT
+    speed : Int;
+    limits : STRUCT
+        high : Real;
+    END_STRUCT;
+END_STRUCT;
+END_TYPE
+"""
+    doc = parse_scl(source)
+    assert doc.diagnostics == []
+    block = doc.blocks[0]
+    assert block.var_sections == []
+    assert [(f.name, f.type_name, f.range.start.line) for f in block.fields] == [
+        ("speed", "INT", 2),
+        ("limits", "STRUCT", 3),
+    ]
+    assert [f.name for f in block.fields[1].fields] == ["high"]

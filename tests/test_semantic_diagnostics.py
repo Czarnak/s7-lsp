@@ -430,6 +430,64 @@ END_FUNCTION_BLOCK
             expected.append(f"Unknown type '{unknown}' for variable 'many' in block 'FB_Array'")
         assert messages == expected
 
+    def test_struct_field_types_are_checked(self, symbol_table_with_motor_fb: SymbolTable) -> None:
+        """Fields of an inline STRUCT are checked at any depth (issue #44)."""
+        source = """\
+FUNCTION_BLOCK "FB_Struct"
+VAR
+    data : STRUCT
+        field : "Nope";
+        known : "MotorControl";
+        number : Int;
+        deep : STRUCT
+            x, y : Array[0..1] of "Nope";
+        END_STRUCT;
+    END_STRUCT;
+    list : Array[0..3] of STRUCT
+        item : "Nope";
+    END_STRUCT;
+    ref : REF_TO STRUCT
+        target : "Nope";
+    END_STRUCT;
+END_VAR
+BEGIN
+END_FUNCTION_BLOCK
+"""
+        doc = parse_scl(source, _TEST_URI)
+        assert doc.diagnostics == []
+        diags = get_semantic_diagnostics(doc, symbol_table_with_motor_fb)
+        assert [(d.range.start.line, d.message) for d in diags] == [
+            (line, f"Unknown type 'Nope' for variable '{path}' in block 'FB_Struct'")
+            for line, path in [
+                (3, "data.field"),
+                (7, "data.deep.x"),
+                (7, "data.deep.y"),
+                (11, "list.item"),
+                (14, "ref.target"),
+            ]
+        ]
+
+    def test_type_field_types_are_checked(self, symbol_table_with_motor_fb: SymbolTable) -> None:
+        """Fields of a TYPE are checked like variables (issue #44)."""
+        source = """\
+TYPE "Line"
+STRUCT
+    motor : "MotorControl";
+    single : "Nope";
+    nested : STRUCT
+        inner : "Nope";
+    END_STRUCT;
+END_STRUCT;
+END_TYPE
+"""
+        doc = parse_scl(source, _TEST_URI)
+        assert doc.diagnostics == []
+        diags = get_semantic_diagnostics(doc, symbol_table_with_motor_fb)
+        assert [(d.range.start.line, d.message) for d in diags] == [
+            (3, "Unknown type 'Nope' for variable 'single' in block 'Line'"),
+            (5, "Unknown type 'Nope' for variable 'nested.inner' in block 'Line'"),
+        ]
+
     def test_array_type_skipped(self, empty_symbol_table: SymbolTable) -> None:
         """ARRAY types are structural — no Unknown type warning."""
         section = VarSection(

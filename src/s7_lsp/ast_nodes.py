@@ -62,7 +62,7 @@ class VarSectionKind(Enum):
 
 @dataclass
 class VarDeclaration:
-    """A single variable declaration within a VAR section."""
+    """A variable in a VAR section, or a field of a structure."""
 
     name: str
     type_name: str
@@ -70,6 +70,9 @@ class VarDeclaration:
     range: Range
     has_default: bool = False
     attribute: str | None = None
+    # Fields of an inline STRUCT, also when it is an array element or the target
+    # of a reference. Empty for every other type.
+    fields: list[VarDeclaration] = field(default_factory=list)
 
 
 @dataclass
@@ -94,6 +97,7 @@ class BlockDeclaration:
     var_sections: list[VarSection] = field(default_factory=list)
     range: Range = field(default_factory=lambda: Range(Position(0, 0), Position(0, 0)))
     attribute: str | None = None
+    fields: list[VarDeclaration] = field(default_factory=list)  # Only for TYPE
 
 
 @dataclass

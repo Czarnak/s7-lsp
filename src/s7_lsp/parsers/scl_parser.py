@@ -280,6 +280,11 @@ def _extract_block(node: Tree) -> BlockDeclaration | None:
     var_sections = _extract_var_sections(node)
     block_range = _tree_range(node)
     attribute = _extract_attribute(node)
+    fields: list[VarDeclaration] = []
+    if kind == BlockKind.TYPE:
+        for child in node.children:
+            if isinstance(child, Tree) and child.data == "struct_decl":
+                fields = _extract_var_decls(child, VarSectionKind.VAR)
 
     return BlockDeclaration(
         kind=kind,
@@ -289,6 +294,7 @@ def _extract_block(node: Tree) -> BlockDeclaration | None:
         var_sections=var_sections,
         range=block_range,
         attribute=attribute,
+        fields=fields,
     )
 
 
@@ -398,7 +404,7 @@ def _extract_var_section(node: Tree) -> VarSection | None:
 
 
 def _extract_var_decls(section_node: Tree, section_kind: VarSectionKind) -> list[VarDeclaration]:
-    """Extract variable declarations from a VAR section."""
+    """Extract the declarations of a VAR section, or the fields of a STRUCT."""
     decls: list[VarDeclaration] = []
 
     for child in section_node.children:
@@ -406,6 +412,16 @@ def _extract_var_decls(section_node: Tree, section_kind: VarSectionKind) -> list
             decls.extend(_extract_single_var_decl(child, section_kind))
 
     return decls
+
+
+def _extract_struct_fields(type_node: Tree, section_kind: VarSectionKind) -> list[VarDeclaration]:
+    """Return the fields of the inline STRUCT in a type, or [] if it has none."""
+    # An array or reference holds the type it is made of as its last child.
+    while type_node.data in ("array_type", "ref_type"):
+        type_node = type_node.children[-1]
+    if type_node.data != "struct_decl":
+        return []
+    return _extract_var_decls(type_node, section_kind)
 
 
 def _extract_single_var_decl(node: Tree, section_kind: VarSectionKind) -> list[VarDeclaration]:
@@ -417,6 +433,7 @@ def _extract_single_var_decl(node: Tree, section_kind: VarSectionKind) -> list[V
     names: list[str] = []
     type_name = "<unknown>"
     has_default = False
+    fields: list[VarDeclaration] = []
     attribute: str | None = None
 
     for child in node.children:
@@ -441,6 +458,7 @@ def _extract_single_var_decl(node: Tree, section_kind: VarSectionKind) -> list[V
                 "qualified_type_ref",
             ):
                 type_name = _type_to_string(child)
+                fields = _extract_struct_fields(child, section_kind)
             elif child.data == "var_init":
                 has_default = True
 
@@ -453,6 +471,7 @@ def _extract_single_var_decl(node: Tree, section_kind: VarSectionKind) -> list[V
             range=decl_range,
             has_default=has_default,
             attribute=attribute,
+            fields=fields,
         )
         for name in names
     ]
