@@ -4,7 +4,8 @@ Performs the following checks after a successful parse:
 
 1. Duplicate variable declarations within a block (Warning).
 2. Variable type references to unknown UDTs — not a built-in type and not a
-   registered block in the symbol table (Warning).
+   registered block in the symbol table (Warning). For arrays and references,
+   the type they are made of is checked.
 3. Undeclared variable usage via ``#identifier`` syntax inside a block body (Error).
 4. Assignment to VAR_INPUT variables inside FUNCTION_BLOCK bodies (Error).
 """
@@ -35,8 +36,12 @@ _HASH_IDENT_RE = re.compile(r"(?<!\w)#([A-Za-z_]\w*)")
 # Pattern to match assignment to a hash-prefixed variable: #varName :=
 _HASH_ASSIGN_RE = re.compile(r"#([A-Za-z_]\w*)\s*:=")
 
-# Type names that are compound/structural and should be skipped for UDT checks.
-_SKIP_TYPE_PREFIXES = ("ARRAY", "STRUCT")
+# The parser puts these in front of the type an array or reference is made of.
+# They can repeat: "ARRAY OF REF_TO Motor".
+_WRAPPER_PREFIX_RE = re.compile(r"^(?:ARRAY OF |REF_TO )+")
+
+# Type name the parser gives an inline structure, which has no name to look up.
+_INLINE_STRUCT = "STRUCT"
 
 # Mapping of BlockKind to expected closing keyword (PRD 2.6)
 _BLOCK_KIND_TO_END = {
@@ -144,12 +149,11 @@ def _check_undeclared_type_references(
 
     for section in block.var_sections:
         for decl in section.declarations:
-            # A reference is as known as the type it points to.
-            type_name = decl.type_name.strip().removeprefix("REF_TO ")
+            # An array or reference is as known as the type it is made of.
+            type_name = _WRAPPER_PREFIX_RE.sub("", decl.type_name.strip())
 
-            # Skip compound structural types.
-            upper = type_name.upper()
-            if any(upper.startswith(prefix) for prefix in _SKIP_TYPE_PREFIXES):
+            # Compare the whole name: a type may be called "StructFoo".
+            if type_name == _INLINE_STRUCT:
                 continue
 
             # Skip empty type names (malformed AST — parser issue, not semantic).

@@ -388,6 +388,48 @@ END_FUNCTION
         expected = [f"Unknown type '{unknown}' for variable 'p' in block 'FC_Ref'"]
         assert messages == (expected if unknown else [])
 
+    @pytest.mark.parametrize(
+        ("type_ref", "unknown"),
+        [
+            ('Array[0..3] of "Nope"', "Nope"),
+            ('Array[0..1] of Array[0..1] of "Nope"', "Nope"),
+            ('Array[0..1] of REF_TO "Nope"', "Nope"),
+            ('REF_TO Array[*] of "Nope"', "Nope"),
+            ("Array[0..1] of _.Button", "_.Button"),
+            # Names that only start like a structural type
+            ("ArrayData", "ArrayData"),
+            ('"StructFoo"', "StructFoo"),
+            ("Array[0..1] of StructFoo", "StructFoo"),
+            # Known element types
+            ('Array[0..3] of "MotorControl"', None),
+            ("Array[0..3] of DTL", None),
+            ("Array[0..3] of TON", None),
+            ("Array[0..3] of String[20]", None),
+            ("Array[0..1] of Struct a : Int; END_STRUCT", None),
+            ("REF_TO Struct a : Int; END_STRUCT", None),
+        ],
+    )
+    def test_array_checks_element_type(
+        self, type_ref: str, unknown: str | None, symbol_table_with_motor_fb: SymbolTable
+    ) -> None:
+        """An array is as known as the type of its elements (issue #26)."""
+        source = f"""\
+FUNCTION_BLOCK "FB_Array"
+VAR
+    single : "Nope";
+    many : {type_ref};
+END_VAR
+BEGIN
+END_FUNCTION_BLOCK
+"""
+        doc = parse_scl(source, _TEST_URI)
+        assert doc.diagnostics == []
+        messages = [d.message for d in get_semantic_diagnostics(doc, symbol_table_with_motor_fb)]
+        expected = ["Unknown type 'Nope' for variable 'single' in block 'FB_Array'"]
+        if unknown:
+            expected.append(f"Unknown type '{unknown}' for variable 'many' in block 'FB_Array'")
+        assert messages == expected
+
     def test_array_type_skipped(self, empty_symbol_table: SymbolTable) -> None:
         """ARRAY types are structural — no Unknown type warning."""
         section = VarSection(
