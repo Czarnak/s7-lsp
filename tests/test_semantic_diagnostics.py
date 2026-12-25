@@ -504,6 +504,27 @@ END_FUNCTION_BLOCK
         error_diags = [d for d in diags if d.severity == 1 and "Undeclared variable" in d.message]
         assert not error_diags
 
+    def test_based_literal_digits_are_not_variables(self, empty_symbol_table: SymbolTable) -> None:
+        """The digits of 16#FF or WORD#16#ABCD are not #variables."""
+        source = """\
+FUNCTION_BLOCK "TestFB"
+VAR
+    Mask : WORD;
+END_VAR
+    #Mask := 16#FF;
+    #Mask := WORD#16#ABCD;
+END_FUNCTION_BLOCK
+"""
+        doc = parse_scl(source, _TEST_URI)
+        assert doc.diagnostics == []
+
+        st = SymbolTable()
+        st.add_from_document(_TEST_URI, doc.blocks)
+        diags = get_semantic_diagnostics(doc, st)
+
+        error_diags = [d for d in diags if d.severity == 1 and "Undeclared variable" in d.message]
+        assert not error_diags
+
     def test_undeclared_var_error_severity(self, empty_symbol_table: SymbolTable) -> None:
         """Undeclared variable usage is reported as Error (severity 1), not Warning."""
         source = """\
