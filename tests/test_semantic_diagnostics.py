@@ -776,3 +776,87 @@ def test_semantic_diagnostics_skip_hash_vars_in_comment_lines():
     assert not ghost_diags, (
         f"#Ghost is inside a comment but triggered an undeclared warning: {ghost_diags}"
     )
+
+
+# ---------------------------------------------------------------------------
+# Comments, strings and REGION titles are not code (#34)
+# ---------------------------------------------------------------------------
+
+_NON_CODE_HEADER = """\
+FUNCTION_BLOCK "FB_Comment"
+   VAR_INPUT
+      speed : Int;
+   END_VAR
+   VAR
+      text : String;
+   END_VAR
+BEGIN
+"""
+
+
+def _diagnose_body(body: str) -> list[Diagnostic]:
+    """Return the semantic diagnostics for *body* placed in a small FB.
+
+    The parse must succeed: a parse error turns the semantic checks off, and a
+    "no diagnostics" test would then pass without testing anything.
+    """
+    doc = parse_scl(f"{_NON_CODE_HEADER}{body}\nEND_FUNCTION_BLOCK\n", _TEST_URI)
+    assert not doc.diagnostics, f"Test source must parse: {doc.diagnostics}"
+    return get_semantic_diagnostics(doc, SymbolTable())
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(
+            "   (* #oldSpeed := 1; *)\n   #text := 'use #other';\n   // #speed := 1;",
+            id="issue-34-snippet",
+        ),
+        pytest.param("   /* #old := 1; #speed := 1; */", id="c-style-comment"),
+        pytest.param("   (/* #old := 1; #speed := 1; */)", id="multilingual-comment"),
+        pytest.param("   (* note\n   #old := 1;\n   #speed := 1;\n   *)", id="multi-line-comment"),
+        pytest.param("   #text := 'it$'s #other';", id="escaped-quote-in-string"),
+        pytest.param("   #text := '#speed := 1';", id="assignment-in-string"),
+        pytest.param("   REGION uses #other\n   END_REGION", id="region-title"),
+        pytest.param("   // was END_FUNCTION", id="end-keyword-in-line-comment"),
+        pytest.param("   (* was END_FUNCTION *)", id="end-keyword-in-block-comment"),
+        pytest.param("   #text := 'END_TYPE';", id="end-keyword-in-string"),
+    ],
+)
+def test_non_code_text_is_not_checked(body: str) -> None:
+    assert _diagnose_body(body) == []
+
+
+@pytest.mark.parametrize(
+    ("body", "code", "message"),
+    [
+        pytest.param(
+            "   #text := 'http://x'; #missing := 1;",
+            "#missing",
+            "Undeclared variable '#missing'",
+            id="undeclared-after-slashes-in-string",
+        ),
+        pytest.param(
+            "   (* #old := 1; *) #missing := 1;",
+            "#missing",
+            "Undeclared variable '#missing'",
+            id="undeclared-after-comment",
+        ),
+        pytest.param(
+            "   /* #speed := 1; */ #speed := 2;",
+            "#speed := 2",
+            "Assignment to VAR_INPUT variable '#speed'",
+            id="input-assignment-after-comment",
+        ),
+    ],
+)
+def test_code_next_to_non_code_is_still_checked(body: str, code: str, message: str) -> None:
+    """Real errors are still reported, at their position in the original text."""
+    diags = _diagnose_body(body)
+
+    assert len(diags) == 1
+    assert diags[0].severity == 1
+    assert message in diags[0].message
+    assert diags[0].range.start == Position(
+        line=_NON_CODE_HEADER.count("\n"), character=body.index(code)
+    )

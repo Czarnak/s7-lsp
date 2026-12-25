@@ -22,6 +22,7 @@ from s7_lsp.ast_nodes import (
     Range,
     VarSectionKind,
 )
+from s7_lsp.parsers.scl_parser import mask_non_code
 from s7_lsp.semantic.symbol_table import SymbolTable
 from s7_lsp.semantic.type_checker import is_builtin_type
 
@@ -76,7 +77,10 @@ def get_semantic_diagnostics(
 
     results: list[Diagnostic] = []
 
-    source_lines = doc.source.splitlines() if doc.source else []
+    # The checks below search text with regular expressions, so hide everything
+    # that only looks like code. Masking the whole document, not single lines,
+    # also covers comments that span several lines.
+    source_lines = mask_non_code(doc.source).splitlines()
 
     for block in doc.blocks:
         results.extend(_check_duplicate_declarations(block))
@@ -232,10 +236,7 @@ def _check_undeclared_variable_usage(
     reported: set[str] = set()  # avoid duplicate errors for the same name
 
     for line_idx, line_text in _block_body_lines(block, source_lines):
-        if line_text.lstrip().startswith("//"):
-            continue
-        code_part, _, _ = line_text.partition("//")
-        for match in _HASH_IDENT_RE.finditer(code_part):
+        for match in _HASH_IDENT_RE.finditer(line_text):
             ident = match.group(1)
             if ident.lower() not in declared and ident.lower() not in reported:
                 reported.add(ident.lower())
