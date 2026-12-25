@@ -5,7 +5,7 @@ Performs the following checks after a successful parse:
 1. Duplicate variable declarations within a block (Warning).
 2. Variable type references to unknown UDTs — not a built-in type and not a
    registered block in the symbol table (Warning). For arrays and references,
-   the type they are made of is checked.
+   the type they are made of is checked, for structures the type of each field.
 3. Undeclared variable usage via ``#identifier`` syntax inside a block body (Error).
 4. Assignment to VAR_INPUT variables inside FUNCTION_BLOCK bodies (Error).
 """
@@ -13,6 +13,7 @@ Performs the following checks after a successful parse:
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 from s7_lsp.ast_nodes import (
     BlockDeclaration,
@@ -21,6 +22,7 @@ from s7_lsp.ast_nodes import (
     ParsedDocument,
     Position,
     Range,
+    VarDeclaration,
     VarSectionKind,
 )
 from s7_lsp.parsers.scl_parser import mask_non_code
@@ -140,44 +142,56 @@ def _check_duplicate_declarations(block: BlockDeclaration) -> list[Diagnostic]:
 # ─── Check 2: Undeclared type/block references ─────────────────
 
 
+def _with_fields(
+    declarations: list[VarDeclaration], prefix: str = ""
+) -> Iterator[tuple[str, VarDeclaration]]:
+    """Yield every declaration and structure field with its path ("data.field")."""
+    for decl in declarations:
+        path = prefix + decl.name
+        yield path, decl
+        yield from _with_fields(decl.fields, f"{path}.")
+
+
 def _check_undeclared_type_references(
     block: BlockDeclaration,
     symbol_table: SymbolTable,
 ) -> list[Diagnostic]:
-    """Warn when a variable's type is neither a built-in type nor a known block."""
+    """Warn when the type of a variable or field is neither built-in nor a known block."""
     diagnostics: list[Diagnostic] = []
 
+    # A TYPE has fields, every other block has VAR sections.
+    declarations = [*block.fields]
     for section in block.var_sections:
-        for decl in section.declarations:
-            # An array or reference is as known as the type it is made of.
-            type_name = _WRAPPER_PREFIX_RE.sub("", decl.type_name.strip())
+        declarations.extend(section.declarations)
 
-            # Compare the whole name: a type may be called "StructFoo".
-            if type_name == _INLINE_STRUCT:
-                continue
+    for path, decl in _with_fields(declarations):
+        # An array or reference is as known as the type it is made of.
+        type_name = _WRAPPER_PREFIX_RE.sub("", decl.type_name.strip())
 
-            # Skip empty type names (malformed AST — parser issue, not semantic).
-            if not type_name:
-                continue
+        # Compare the whole name: a type may be called "StructFoo". The fields
+        # of the structure come up on their own.
+        if type_name == _INLINE_STRUCT:
+            continue
 
-            # Skip built-in types.
-            if is_builtin_type(type_name):
-                continue
+        # Skip empty type names (malformed AST — parser issue, not semantic).
+        if not type_name:
+            continue
 
-            # Skip types that are registered blocks (UDTs, FBs used as types, etc.).
-            if symbol_table.lookup_block(type_name) is not None:
-                continue
+        # Skip built-in types.
+        if is_builtin_type(type_name):
+            continue
 
-            diagnostics.append(
-                Diagnostic(
-                    message=(
-                        f"Unknown type '{type_name}' for variable '{decl.name}' "
-                        f"in block '{block.name}'"
-                    ),
-                    range=decl.range,
-                    severity=2,  # Warning
-                )
+        # Skip types that are registered blocks (UDTs, FBs used as types, etc.).
+        if symbol_table.lookup_block(type_name) is not None:
+            continue
+
+        diagnostics.append(
+            Diagnostic(
+                message=f"Unknown type '{type_name}' for variable '{path}' in block '{block.name}'",
+                range=decl.range,
+                severity=2,  # Warning
             )
+        )
 
     return diagnostics
 
