@@ -589,6 +589,42 @@ def test_malformed_absolute_address_is_reported(address):
     assert len(_errors(doc)) == 1
 
 
+@pytest.mark.parametrize("tag", ["#x", "#x[1]", '"DB_Data".status'])
+@pytest.mark.parametrize("slice_", ["%X0", "%B1", "%W0", "%D0", "%x31", "%b1", "%w0", "%d0"])
+def test_slice_access_parses(tag, slice_):
+    """A bit, byte, word or double word slice can be read and written."""
+    doc = _parse_statements(f"{tag}.{slice_} := 1; #x := {tag}.{slice_} + 1;")
+    assert doc.diagnostics == []
+    slices = [str(t) for t in doc.tree.scan_values(lambda t: t.type == "SLICE_ACCESS")]
+    assert slices == [slice_, slice_]
+
+
+def test_db_address_is_not_read_as_slice():
+    """Catches: "%D" of a double word slice claiming the start of "%DBW2"."""
+    doc = _parse_statements("#x := #db.%DBW2 + #x.%D0;")
+    assert doc.diagnostics == []
+    tokens = [
+        (t.type, str(t))
+        for t in doc.tree.scan_values(lambda t: t.type in ("DB_ADDRESS", "SLICE_ACCESS"))
+    ]
+    assert tokens == [("DB_ADDRESS", "%DBW2"), ("SLICE_ACCESS", "%D0")]
+
+
+@pytest.mark.parametrize(
+    "operand",
+    [
+        pytest.param("#x.%B", id="no-number"),
+        pytest.param("#x.%L0", id="unknown-width"),
+        pytest.param("#x.%B1x", id="text-after-number"),
+        pytest.param("%B1", id="slice-without-tag"),
+    ],
+)
+def test_malformed_slice_access_is_reported(operand):
+    """Catches: a slice pattern loose enough to hide a typing mistake."""
+    doc = _parse_statements(f"#x := {operand};")
+    assert len(_errors(doc)) == 1
+
+
 def test_empty_statement_parses():
     """A bare semicolon with no expression (a no-op statement) parses,
     e.g. an intentionally-empty ELSIF branch."""
