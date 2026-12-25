@@ -325,9 +325,7 @@ def _extract_name(node: Tree) -> str:
 def _extract_return_type(node: Tree) -> str | None:
     """Extract the return type from a FUNCTION declaration."""
     for child in node.children:
-        if isinstance(child, Tree) and child.data == "builtin_type":
-            return str(child.children[0]).upper()
-        if isinstance(child, Tree) and child.data == "ref_type":
+        if isinstance(child, Tree) and child.data in ("builtin_type", "string_type", "ref_type"):
             return _type_to_string(child)
         if isinstance(child, Tree) and child.data in ("quoted_name", "plain_name"):
             # Skip the function name itself — return type comes after ':'
