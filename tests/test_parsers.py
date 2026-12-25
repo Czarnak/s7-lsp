@@ -625,6 +625,85 @@ def test_malformed_slice_access_is_reported(operand):
     assert len(_errors(doc)) == 1
 
 
+def test_dereference_snippet_from_issue_35_parses():
+    """A dereferenced reference can be read and written; the declarations are kept."""
+    source = """\
+FUNCTION "FC_Ref" : Void
+   VAR_INPUT
+      source : REF_TO Int;
+   END_VAR
+   VAR_TEMP
+      value : Int;
+   END_VAR
+BEGIN
+   #value := #source^;
+   #source^ := 5;
+END_FUNCTION
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert _var_names(doc.blocks[0]) == ["source", "value"]
+    assert len(list(doc.tree.find_data("dereference"))) == 2
+
+
+@pytest.mark.parametrize(
+    ("operand", "nodes"),
+    [
+        pytest.param("#ref^", ["dereference", "local_var"], id="plain"),
+        pytest.param("#ref^.number", ["member_access", "dereference", "local_var"], id="member"),
+        pytest.param("#ref^[1]", ["array_access", "dereference", "local_var"], id="index"),
+        pytest.param(
+            "#ref^[1].number",
+            ["member_access", "array_access", "dereference", "local_var"],
+            id="index-member",
+        ),
+    ],
+)
+def test_dereference_applies_before_what_follows_it(operand, nodes):
+    """Catches: "^" binding to the whole operand instead of the reference before it.
+
+    TIA Portal compiles each operand on both sides of an assignment.
+    """
+    doc = _parse_statements(f"{operand} := {operand};")
+    assert doc.diagnostics == []
+    (assignment,) = doc.tree.find_data("assignment")
+    for side in (assignment.children[0], assignment.children[2]):
+        # The operand of a postfix operator is always the first child.
+        chain = []
+        node = side
+        while hasattr(node, "data"):
+            chain.append(str(node.data))
+            node = node.children[0]
+        assert chain == nodes
+
+
+def test_dereference_binds_tighter_than_operators():
+    """Catches: "-#ref^ * 2" being read as "(-#ref)^ * 2"."""
+    doc = _parse_statements("IF #ref^ > 3 THEN #x := -#ref^ * 2; END_IF;")
+    assert doc.diagnostics == []
+    (negation,) = doc.tree.find_data("unary_neg")
+    assert negation.children[0].data == "dereference"
+
+
+def test_dereference_of_assigned_reference_parses():
+    """A reference made with REF() can be written through in the next statement."""
+    doc = _parse_statements('#ref := REF("DB_Data".number); #ref^ := 7;')
+    assert doc.diagnostics == []
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        pytest.param("^#ref", id="before-the-reference"),
+        pytest.param("2 ^ 3", id="between-operands"),
+    ],
+)
+def test_misplaced_dereference_is_reported(expression):
+    """Catches: "^" accepted as a prefix or as a power operator (that is "**")."""
+    doc = _parse_statements(f"#x := {expression};")
+    assert len(_errors(doc)) == 1
+
+
 def test_empty_statement_parses():
     """A bare semicolon with no expression (a no-op statement) parses,
     e.g. an intentionally-empty ELSIF branch."""
