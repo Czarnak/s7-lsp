@@ -352,7 +352,11 @@ param_name: VAR_NAME | QUOTED_IDENT
 ?variable_ref: HASH_IDENT    -> local_var
              | "#" QUOTED_IDENT -> local_var_quoted
              | QUOTED_IDENT   -> global_ref
+             | QUOTED_IDENT PERIPHERY -> global_periphery_ref
              | VAR_NAME       -> ident_ref
+
+// Direct I/O (periphery) access to a global tag, e.g. "Start":P
+PERIPHERY: /:P(?!\w)/i
 
 // Name used in declarations (block name, type name)
 ?name_ref: QUOTED_IDENT      -> quoted_name

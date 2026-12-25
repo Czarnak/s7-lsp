@@ -606,6 +606,45 @@ def test_slice_access_parses(tag, slice_):
     assert slices == [slice_, slice_]
 
 
+def test_symbolic_periphery_access_parses():
+    """Direct I/O access to a global tag with the ":P" suffix, e.g.
+    "#b := "Start":P;", parses on both sides of an assignment."""
+    source = """\
+FUNCTION_BLOCK "TestFB"
+    VAR
+        b : Bool;
+        w : Word;
+    END_VAR
+    #b := "Start":P;
+    #w := "Analog_In":P;
+    "Valve":P := #b;
+    IF "Start":P AND #b THEN
+        #b := FALSE;
+    END_IF;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+
+
+def test_case_label_followed_by_p_is_not_periphery():
+    """Catches: a "P" statement right after a CASE label colon being read as a ":P" suffix."""
+    source = """\
+FUNCTION_BLOCK "TestFB"
+    VAR
+        x : Int;
+        P : Int;
+    END_VAR
+    CASE #x OF
+        1: P := 1;
+        2:P := 2;
+    END_CASE;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+
+
 def test_db_address_is_not_read_as_slice():
     """Catches: "%D" of a double word slice claiming the start of "%DBW2"."""
     doc = _parse_statements("#x := #db.%DBW2 + #x.%D0;")
