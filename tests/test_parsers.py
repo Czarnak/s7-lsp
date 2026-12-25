@@ -1194,6 +1194,22 @@ END_FUNCTION_BLOCK
     assert doc.diagnostics == []
 
 
+def test_time_literal_with_underscore_separators_parses():
+    """Catches: rejecting the underscore IEC allows between the components of
+    a duration, e.g. T#1h_30m or LT#1d_2h_3m_4s_5ms."""
+    source = """\
+FUNCTION_BLOCK "TestFB"
+    VAR
+        delay : Time := T#1h_30m;
+        longDelay : LTime;
+    END_VAR
+    #longDelay := LT#1d_2h_3m_4s_5ms;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+
+
 # ---------------------------------------------------------------------------
 # Error recovery: a syntax error inside a block's statement section must not
 # discard that block's declarations. Without recovery the whole file drops to

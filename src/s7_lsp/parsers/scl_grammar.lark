@@ -448,9 +448,10 @@ TYPED_REAL.3: /(?:LREAL|REAL)#[+-]?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?
 // Typed string and character: STRING#'text', WSTRING#'text', CHAR#'x'
 TYPED_STRING.3: /(?:WSTRING|STRING|CHAR)#'(?:[^'$]|\$[\s\S]|'')*'/i
 
-// Time literals: T#5s, LT#1h30m500ms, TIME#-5d3h, LTIME#100us, T#1.5s
+// Time literals: T#5s, LT#1h30m500ms, TIME#-5d3h, LTIME#100us, T#1.5s,
+// T#1h_30m (IEC allows an underscore between the components)
 // Single regex to avoid lark flag issues when combining alternatives
-TIME_LITERAL.3: /(?:LTIME#|LT#|TIME#|T#)[+-]?(?:\d[\d_]*(?:\.\d[\d_]*)?(?:ms|us|ns|[dhms]))+/i
+TIME_LITERAL.3: /(?:LTIME#|LT#|TIME#|T#)[+-]?\d[\d_]*(?:\.\d[\d_]*)?(?:ms|us|ns|[dhms])(?:_?\d[\d_]*(?:\.\d[\d_]*)?(?:ms|us|ns|[dhms]))*/i
 
 // Slice access: a bit (X), byte (B), word (W) or double word (D) of a wider tag,
 // e.g. "myWord.%X0" or "myDWord.%B1". Whether the slice fits the tag depends on
