@@ -706,6 +706,36 @@ END_FUNCTION
     assert doc.diagnostics == []
 
 
+@pytest.mark.parametrize(
+    ("type_ref", "type_name"),
+    [
+        ('Array[0..3] of "Nope"', "ARRAY OF Nope"),
+        ("Array[0..3] of Nope", "ARRAY OF Nope"),
+        ("Array[0..3] of DTL", "ARRAY OF DTL"),
+        ('Array[0..1] of Array[0..1] of "Nope"', "ARRAY OF ARRAY OF Nope"),
+        ('REF_TO Array[*] of "Nope"', "REF_TO ARRAY OF Nope"),
+        ('Array[0..1] of REF_TO "Nope"', "ARRAY OF REF_TO Nope"),
+        ("_.Button", "_.Button"),
+        ('"Lib"."Button"', "Lib.Button"),
+        ("Array[0..1] of _.Button", "ARRAY OF _.Button"),
+        ("REF_TO _.Button", "REF_TO _.Button"),
+    ],
+)
+def test_named_type_keeps_its_name(type_ref: str, type_name: str):
+    """Named types stay readable inside arrays and references (issue #26)."""
+    source = f"""\
+FUNCTION_BLOCK "FB_Array"
+    VAR
+        v : {type_ref};
+    END_VAR
+BEGIN
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert doc.blocks[0].var_sections[0].declarations[0].type_name == type_name
+
+
 def test_array_of_struct_type_parses():
     """STRUCT is reachable as an array element type ("Array[1..2] of STRUCT
     ... END_STRUCT"), not just as a direct var_decl type."""

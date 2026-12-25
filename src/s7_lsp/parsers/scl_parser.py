@@ -394,10 +394,11 @@ def _extract_single_var_decl(node: Tree, section_kind: VarSectionKind) -> list[V
                 "array_type",
                 "struct_decl",
                 "ref_type",
+                "quoted_name",
+                "plain_name",
+                "qualified_type_ref",
             ):
                 type_name = _type_to_string(child)
-            elif child.data in ("quoted_name", "plain_name"):
-                type_name = _name_to_string(child)
             elif child.data == "var_init":
                 has_default = True
 
@@ -449,10 +450,13 @@ def _type_to_string(node: Tree) -> str:
         return "STRUCT"
 
     if node.data == "ref_type":
-        target = node.children[0]
-        if target.data in ("quoted_name", "plain_name"):
-            return f"REF_TO {_name_to_string(target)}"
-        return f"REF_TO {_type_to_string(target)}"
+        return f"REF_TO {_type_to_string(node.children[0])}"
+
+    if node.data in ("quoted_name", "plain_name"):
+        return _name_to_string(node)
+
+    if node.data == "qualified_type_ref":
+        return ".".join(_name_to_string(part) for part in node.children)
 
     return "<unknown>"
 
