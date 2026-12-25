@@ -87,7 +87,7 @@ def parse_scl(source: str, uri: str = "") -> ParsedDocument:
     parser = _get_parser()
     doc = ParsedDocument(uri=uri, source=source)
     text = source
-    masked = _mask_non_code(source)
+    masked = mask_non_code(source)
 
     for _ in range(_MAX_RECOVERIES + 1):
         try:
@@ -167,8 +167,12 @@ def _blank_span(text: str, start: int, end: int) -> str:
     return text[:start] + re.sub(r"[^\r\n]", " ", text[start:end]) + text[end:]
 
 
-def _mask_non_code(source: str) -> str:
-    """Blank comments, strings, quoted identifiers, pragmas and REGION titles."""
+def mask_non_code(source: str) -> str:
+    """Blank comments, strings, quoted identifiers, pragmas and REGION titles.
+
+    Line breaks are kept, so a position in the result is the same position in
+    *source*. The semantic checks rely on this to report correct ranges.
+    """
     return _NON_CODE.sub(lambda m: re.sub(r"[^\r\n]", " ", m.group(0)), source)
 
 
