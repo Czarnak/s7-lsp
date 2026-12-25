@@ -332,3 +332,123 @@ def test_references_skip_full_line_comments():
     ref_lines = [loc.range.start.line for loc in result]
     assert 4 not in ref_lines, "Line 4 is a comment line - must not appear in references"
     assert 5 in ref_lines, "Line 5 has a real usage - must appear in references"
+
+
+def test_references_skip_block_comments_and_strings():
+    source = """\
+FUNCTION_BLOCK "FB_Refs"
+   VAR
+      speed : Int;
+      text : String;
+   END_VAR
+BEGIN
+   #speed := 1;
+   (* #speed := 2; *)
+   /* #speed := 3; */
+   (* old code:
+      #speed := 4;
+   *)
+   #text := 'set #speed';
+   #text := 'http://plc'; #speed := 5;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _URI_A)
+    symbols = SymbolTable()
+    symbols.add_from_document(_URI_A, doc.blocks)
+
+    result = get_references(doc, _pos(6, 4), source, symbols)
+    expected = [(line, source.splitlines()[line].index("#speed")) for line in (6, 13)]
+    assert [(loc.range.start.line, loc.range.start.character) for loc in result] == expected
+    assert all(
+        loc.range.end.character - loc.range.start.character == len("#speed") for loc in result
+    )
+
+
+def test_block_references_preserve_quoted_identifiers(parsed_doc_a, symbol_table_ab):
+    source = """\
+    myMotor : "MotorFB";
+    (* "MotorFB" *)
+    /* MotorFB */
+    note := 'MotorFB';
+    other : "Other MotorFB";
+    // "MotorFB"
+    another : MotorFB;
+    note := 'http://plc'; instance : "motorfb";
+"""
+    result = get_references(
+        parsed_doc_a,
+        _pos(0, 17),
+        _SOURCE_A,
+        symbol_table=symbol_table_ab,
+        documents={_URI_A: _SOURCE_A, _URI_B: source},
+    )
+
+    found = [
+        (loc.range.start.line, loc.range.start.character, loc.range.end.character)
+        for loc in result
+        if loc.uri == _URI_B
+    ]
+    lines = source.splitlines()
+    expected = []
+    for line, name in ((0, '"MotorFB"'), (6, "MotorFB"), (7, '"motorfb"')):
+        start = lines[line].index(name)
+        expected.append((line, start, start + len(name)))
+    assert found == expected
+
+
+def test_references_preserve_quoted_db_variable():
+    source = """\
+DATA_BLOCK "RandomDB"
+   VAR
+      "1" : Int;
+   END_VAR
+BEGIN
+   "1" := 3;
+END_DATA_BLOCK
+
+FUNCTION_BLOCK "FB_Test"
+   VAR
+      x : Int;
+   END_VAR
+BEGIN
+   #x := "RandomDB"."1";
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _URI_A)
+    symbols = SymbolTable()
+    symbols.add_from_document(_URI_A, doc.blocks)
+
+    result = get_references(doc, _pos(2, 7), source, symbols)
+    expected = [(2, 7, 8), (5, 4, 5), (13, 21, 22)]
+    assert [
+        (loc.range.start.line, loc.range.start.character, loc.range.end.character) for loc in result
+    ] == expected
+
+
+def test_references_preserve_quoted_local_variable():
+    source = """\
+FUNCTION_BLOCK "FB_Quoted"
+   VAR
+      "my var" : Int;
+      note : String;
+   END_VAR
+BEGIN
+   #"my var" := 3;
+   (* #"my var" := 4; *)
+   #note := 'my var';
+   #note := 'http://plc'; #"my var" := 5;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _URI_A)
+    symbols = SymbolTable()
+    symbols.add_from_document(_URI_A, doc.blocks)
+    expected = []
+    for line in (2, 6, 9):
+        start = source.splitlines()[line].index('"my var"') + 1
+        expected.append((line, start, start + len("my var")))
+    for cursor in (_pos(2, 7), _pos(6, 6)):
+        result = get_references(doc, cursor, source, symbols)
+        assert [
+            (loc.range.start.line, loc.range.start.character, loc.range.end.character)
+            for loc in result
+        ] == expected
