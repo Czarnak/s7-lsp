@@ -60,7 +60,7 @@ Editor check (tick one):
 <!-- Delete the items that do not apply. -->
 
 - [ ] Grammar change: the snippet from the issue is a test in `tests/test_parsers.py`, and code TIA Portal accepts now parses without diagnostics
-- [ ] Grammar change: no new ambiguity or slowdown; parse time checked on a large file (the Earley parser re-parses the whole document on every change)
+- [ ] Grammar change: no new ambiguity or slowdown; parse time checked on a large file (the whole document is re-parsed on every change)
 - [ ] Grammar change: declarations still reach the AST (VAR sections, types, and positions), not only the absence of syntax errors
 - [ ] New or changed diagnostic: severity, message, and range checked; no new warnings on code that TIA Portal accepts
 - [ ] New LSP capability: registered in `server.py` and listed under Features in `README.md`

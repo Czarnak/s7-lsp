@@ -33,7 +33,7 @@ Phases 1 through 4 from the product roadmap are complete: syntax support, semant
 
 ### Roadmap
 
-- **Grammar hardening and optimization** — broader real-world corpus testing, parser performance work, and incremental document sync
+- **Grammar hardening and optimization** — broader real-world corpus testing and incremental document sync
 - **AWL/STL support** — deferred and not part of the active roadmap
 
 ## Installation

@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
-import pytest
+import logging
+import time
 
+import pytest
+from lark import Lark
+from lark import logger as lark_logger
+
+from s7_lsp.parsers import scl_parser
 from s7_lsp.parsers.awl_parser import parse_awl
 from s7_lsp.parsers.resource_parser import parse_resource
 from s7_lsp.parsers.scl_parser import parse_scl
@@ -1125,7 +1131,9 @@ END_FUNCTION_BLOCK
 """
     doc = parse_scl(source, _SCL_URI)
     assert doc.diagnostics == []
-    literals = [str(t) for t in doc.tree.scan_values(lambda v: v.type in ("STRING", "TYPED_STRING"))]
+    literals = [
+        str(t) for t in doc.tree.scan_values(lambda v: v.type in ("STRING", "TYPED_STRING"))
+    ]
     assert literals == [literal, "'next'"]
 
 
@@ -1555,3 +1563,176 @@ END_FUNCTION_BLOCK
     doc = parse_scl(source, _SCL_URI)
     assert _var_names(doc.blocks[0]) == ["speed"]
     assert len(_errors(doc)) == 1
+
+
+# LALR grammar: no conflicts, linear speed, and names that look like keywords
+
+
+def test_grammar_has_no_conflicts(caplog):
+    """Catches: a new rule that can be read in two ways. Lark resolves some of
+    those silently by picking one reading, and only logs them in debug mode."""
+    grammar = scl_parser._GRAMMAR_PATH.read_text(encoding="utf-8")
+    previous_level = lark_logger.level
+    lark_logger.addHandler(caplog.handler)
+    lark_logger.setLevel(logging.DEBUG)
+    try:
+        Lark(grammar, parser="lalr", start="start", maybe_placeholders=False, debug=True)
+    finally:
+        lark_logger.removeHandler(caplog.handler)
+        lark_logger.setLevel(previous_level)
+    assert [r.getMessage() for r in caplog.records if "conflict" in r.getMessage()] == []
+
+
+def test_large_block_parses_quickly():
+    """Catches: parsing going back to seconds per 1,000 statements. It takes about
+    0.4 s, and the Earley parser needed over 30 s, so the limit is generous."""
+    body = "IF #x = 1 THEN #x := 2; ELSE #x := 3; END_IF;\n" * 1000
+    start = time.perf_counter()
+    doc = _parse_statements(body)
+    elapsed = time.perf_counter() - start
+    assert doc.diagnostics == []
+    assert elapsed < 5
+
+
+def test_keywords_are_allowed_as_names_where_no_keyword_fits():
+    """Catches: "Type" or "Version" as a variable or member being read as a keyword."""
+    source = """\
+FUNCTION_BLOCK "TestFB"
+    VAR
+        Type : Int;
+        Version : Int;
+        Date : Date;
+    END_VAR
+BEGIN
+    #x.Type := #x.Version;
+    Type := 1;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert _var_names(doc.blocks[0]) == ["Type", "Version", "Date"]
+
+
+def test_case_branches_hold_their_own_statements():
+    """Catches: statements landing in the wrong branch when the flat list of a CASE
+    is grouped, or ELSE being taken as part of the last branch."""
+    doc = _parse_statements("""CASE #x OF
+        1, 3..5: #x := 1; #x := 2;
+        C_A: ;
+        "DB".limit: #x := 3;
+        ELSE #x := 4;
+    END_CASE;""")
+    assert doc.diagnostics == []
+    (case,) = doc.tree.find_data("case_stmt")
+    assert [str(c.data) for c in case.children] == [
+        "local_var",
+        *["case_branch"] * 3,
+        "else_clause",
+    ]
+    bodies = [branch.children[-1] for branch in case.find_data("case_branch")]
+    assert sorted(len(list(b.find_data("assignment"))) for b in bodies) == [0, 1, 2]
+    first = case.children[1]
+    assert [str(c.data) for c in first.children] == ["int_lit", "case_range", "stmt_list"]
+    assert (first.meta.line, first.meta.end_line, first.meta.end_column) == (8, 8, 34)
+
+
+def test_statement_before_first_case_label_is_an_error():
+    doc = _parse_statements("CASE #x OF #x := 1; 1: ; END_CASE;")
+    assert _errors(doc) != []
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        pytest.param(";", id="semicolon"),
+        pytest.param(" ;", id="space-semicolon"),
+        pytest.param(" // done", id="comment"),
+        pytest.param(" #x := 2;", id="assignment"),
+        pytest.param(" IF; then what", id="title"),
+    ],
+)
+def test_code_after_end_region_is_not_a_title(after):
+    """Catches: the title pattern after END_REGION swallowing code on that line."""
+    doc = _parse_statements(f"REGION Init\n#x := 1;\nEND_REGION{after}\n#x := 3;")
+    assert doc.diagnostics == []
+    expected = 3 if ":=" in after else 2
+    assert len(list(doc.tree.find_data("assignment"))) == expected
+
+
+def test_closing_keyword_on_the_end_region_line():
+    doc = _parse_statements("IF #x = 1 THEN\nREGION Init\n#x := 1;\nEND_REGION END_IF;")
+    assert doc.diagnostics == []
+
+
+@pytest.mark.parametrize(
+    ("section", "attributes"),
+    [
+        pytest.param("VAR { A := 'x' }\n a : Int;", [None], id="section"),
+        pytest.param("VAR\n { A := 'x' } a : Int;", ["{ A := 'x' }"], id="variable"),
+        pytest.param("VAR { A := 'x' } RETAIN\n a : Int;", [None], id="before-retain"),
+        pytest.param("VAR { A := 'x' }\n { B := 'y' } a : Int;", ["{ B := 'y' }"], id="both"),
+        pytest.param("VAR { A := 'x' }", [], id="empty-section"),
+    ],
+)
+def test_pragma_belongs_to_section_or_variable(section, attributes):
+    doc = parse_scl(f'FUNCTION_BLOCK "F"\n{section}\nEND_VAR\nEND_FUNCTION_BLOCK\n', _SCL_URI)
+    assert doc.diagnostics == []
+    decls = doc.blocks[0].var_sections[0].declarations
+    assert [d.attribute for d in decls] == attributes
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        pytest.param('"T"', id="quoted-type"),
+        pytest.param("T", id="plain-type"),
+        pytest.param(': "T"', id="colon"),
+        pytest.param('{ A := 1 } "T"', id="pragma-type"),
+        pytest.param("{ A := 1 }\nVERSION : 0.1\nVAR x : Int; END_VAR", id="pragma-version"),
+        pytest.param("{ A := 1 }", id="pragma"),
+        pytest.param("", id="nothing"),
+    ],
+)
+@pytest.mark.parametrize("begin", ["BEGIN", ""])
+def test_data_block_header_forms_parse(header, begin):
+    source = f'DATA_BLOCK "D" {header}\n{begin}\nx := 1;\n"y".z[1] := -2;\nEND_DATA_BLOCK\n'
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert len(list(doc.tree.find_data("db_assign"))) == 2
+
+
+def test_void_function_keeps_return_type():
+    doc = parse_scl('FUNCTION "F" : Void\n#x := 1;\nEND_FUNCTION\n', _SCL_URI)
+    assert doc.diagnostics == []
+    assert doc.blocks[0].return_type == "Void"
+
+
+@pytest.mark.parametrize(
+    ("body", "position", "message"),
+    [
+        pytest.param(
+            "#x := 1\n#x := 2;", (7, 0), "Unexpected token: '#x' (expected: ';')", id="semicolon"
+        ),
+        pytest.param(
+            "IF #x\n#x := 2; END_IF;", (7, 0), "Unexpected token: '#x' (expected: THEN)", id="then"
+        ),
+        pytest.param("#x.", (7, 0), None, id="member-being-typed"),
+        pytest.param("IF #x THEN #x := 1;", (7, 0), None, id="end-if"),
+        pytest.param('"DB".run(', (7, 0), None, id="call-being-typed"),
+    ],
+)
+def test_unfinished_statement_keeps_declarations(body, position, message):
+    """Catches: code that is still being typed hiding the block's variables, which
+    completion needs right then."""
+    doc = _parse_statements(body)
+    assert _errors(doc) == [position]
+    assert _var_names(doc.blocks[0]) == ["x", "db"]
+    if message is not None:
+        assert doc.diagnostics[0].message == message
+
+
+def test_missing_block_end_is_reported_at_end_of_file():
+    doc = parse_scl('FUNCTION_BLOCK "F"\nBEGIN\n    #x := 1;\n', _SCL_URI)
+    assert [d.message for d in doc.diagnostics] == ["Unexpected end of file"]
+    assert _errors(doc) == [(2, 11)]
+    assert [b.name for b in doc.blocks] == ["F"]
