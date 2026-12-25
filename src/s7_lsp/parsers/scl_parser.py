@@ -167,13 +167,23 @@ def _blank_span(text: str, start: int, end: int) -> str:
     return text[:start] + re.sub(r"[^\r\n]", " ", text[start:end]) + text[end:]
 
 
-def mask_non_code(source: str) -> str:
+def mask_non_code(source: str, *, quoted_identifier: str | None = None) -> str:
     """Blank comments, strings, quoted identifiers, pragmas and REGION titles.
 
     Line breaks are kept, so a position in the result is the same position in
     *source*. The semantic checks rely on this to report correct ranges.
+    Reference searches can retain one exact quoted identifier (case-insensitively)
+    while still masking other quoted names, comments and string literals.
     """
-    return _NON_CODE.sub(lambda m: re.sub(r"[^\r\n]", " ", m.group(0)), source)
+    quoted = f'"{quoted_identifier}"'.casefold() if quoted_identifier is not None else None
+
+    def mask(match: re.Match[str]) -> str:
+        token = match.group(0)
+        if quoted is not None and token.casefold() == quoted:
+            return token
+        return re.sub(r"[^\r\n]", " ", token)
+
+    return _NON_CODE.sub(mask, source)
 
 
 def _statement_region(masked: str, offset: int | None) -> tuple[int, int] | None:

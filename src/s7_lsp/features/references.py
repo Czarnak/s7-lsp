@@ -15,6 +15,7 @@ from lsprotocol import types as lsp
 
 from s7_lsp.ast_nodes import ParsedDocument
 from s7_lsp.features.utils import word_at_position
+from s7_lsp.parsers.scl_parser import mask_non_code
 from s7_lsp.semantic.scope import ScopeManager
 from s7_lsp.semantic.symbol_table import BlockSymbol, SymbolTable, VariableSymbol
 
@@ -94,7 +95,9 @@ def get_references(
         )
 
         for uri, doc_source in scan_docs.items():
-            locations.extend(_find_occurrences(doc_source, pattern, uri))
+            locations.extend(
+                _find_occurrences(doc_source, pattern, uri, quoted_identifier=symbol.name)
+            )
 
         if include_declaration:
             decl_location = _symbol_location(symbol)
@@ -108,16 +111,16 @@ def get_references(
 # ---------------------------------------------------------------------------
 
 
-def _find_occurrences(source: str, pattern: re.Pattern, uri: str) -> list[lsp.Location]:
+def _find_occurrences(
+    source: str, pattern: re.Pattern, uri: str, *, quoted_identifier: str | None = None
+) -> list[lsp.Location]:
     """Scan *source* line-by-line for *pattern* and return LSP Location objects."""
     if not source:
         return []
     locations: list[lsp.Location] = []
-    for line_num, line_text in enumerate(source.splitlines()):
-        if line_text.lstrip().startswith("//"):
-            continue
-        code_part, _, _ = line_text.partition("//")
-        for match in pattern.finditer(code_part):
+    masked = mask_non_code(source, quoted_identifier=quoted_identifier)
+    for line_num, line_text in enumerate(masked.splitlines()):
+        for match in pattern.finditer(line_text):
             start_char = match.start()
             end_char = match.end()
             locations.append(

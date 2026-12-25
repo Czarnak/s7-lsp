@@ -332,3 +332,65 @@ def test_references_skip_full_line_comments():
     ref_lines = [loc.range.start.line for loc in result]
     assert 4 not in ref_lines, "Line 4 is a comment line - must not appear in references"
     assert 5 in ref_lines, "Line 5 has a real usage - must appear in references"
+
+
+def test_references_skip_block_comments_and_strings():
+    source = """\
+FUNCTION_BLOCK "FB_Refs"
+   VAR
+      speed : Int;
+      text : String;
+   END_VAR
+BEGIN
+   #speed := 1;
+   (* #speed := 2; *)
+   /* #speed := 3; */
+   (* old code:
+      #speed := 4;
+   *)
+   #text := 'set #speed';
+   #text := 'http://plc'; #speed := 5;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _URI_A)
+    symbols = SymbolTable()
+    symbols.add_from_document(_URI_A, doc.blocks)
+
+    result = get_references(doc, _pos(6, 4), source, symbols)
+    expected = [(line, source.splitlines()[line].index("#speed")) for line in (6, 13)]
+    assert [(loc.range.start.line, loc.range.start.character) for loc in result] == expected
+    assert all(
+        loc.range.end.character - loc.range.start.character == len("#speed") for loc in result
+    )
+
+
+def test_block_references_preserve_quoted_identifiers(parsed_doc_a, symbol_table_ab):
+    source = """\
+    myMotor : "MotorFB";
+    (* "MotorFB" *)
+    /* MotorFB */
+    note := 'MotorFB';
+    other : "Other MotorFB";
+    // "MotorFB"
+    another : MotorFB;
+    note := 'http://plc'; instance : "motorfb";
+"""
+    result = get_references(
+        parsed_doc_a,
+        _pos(0, 17),
+        _SOURCE_A,
+        symbol_table=symbol_table_ab,
+        documents={_URI_A: _SOURCE_A, _URI_B: source},
+    )
+
+    found = [
+        (loc.range.start.line, loc.range.start.character, loc.range.end.character)
+        for loc in result
+        if loc.uri == _URI_B
+    ]
+    lines = source.splitlines()
+    expected = []
+    for line, name in ((0, '"MotorFB"'), (6, "MotorFB"), (7, '"motorfb"')):
+        start = lines[line].index(name)
+        expected.append((line, start, start + len(name)))
+    assert found == expected
