@@ -243,11 +243,14 @@ network_block: ATTRIBUTE? "NETWORK"i stmt_list "END_NETWORK"i
            | "+" unary_expr             -> unary_pos
            | postfix_expr
 
-// Member access, array index, and function calls
+// Member access, array index, function calls, and dereferencing a reference.
+// They combine in any order, e.g. "#ref^.field" or "#ref^[1]". Whether "^" follows
+// a reference depends on the operand's type, so that is not checked here.
 ?postfix_expr: atom
              | postfix_expr "." member       -> member_access
              | postfix_expr "[" expr_list "]" -> array_access
              | postfix_expr "(" arg_list ")" -> func_call
+             | postfix_expr "^"              -> dereference
 
 // SLICE_ACCESS covers a part of a wider tag, e.g. "myWord.%X0".
 // HASH_IDENT / "#" QUOTED_IDENT cover member access like ".#Delete" and
