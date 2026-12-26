@@ -224,7 +224,8 @@ def _is_same(found: Symbol, symbol: VariableSymbol) -> bool:
 
 
 # What follows a name that gets a value: "Speed :=", "Speed =>", "Speed[1].x :="
-_ASSIGNED_RE = re.compile(r'"?(?:\s*\[[^\]]*\]|\s*\.\s*\w*)*\s*(?::=|=>)')
+# Spaces are matched after each part only, so that there is one way to match them.
+_ASSIGNED_RE = re.compile(r'"?\s*(?:(?:\[[^\]]*\]|\.(?:\s*\w+)?)\s*)*(?::=|=>)')
 
 
 def _is_assigned(masked: list[str], line: int, end: int) -> bool:

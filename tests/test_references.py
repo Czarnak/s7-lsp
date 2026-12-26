@@ -780,3 +780,9 @@ BEGIN
 END_FUNCTION_BLOCK
 """
     assert _find({_URI_A: source}, _URI_A, 11, "Speed") == [(_URI_A, 3, 9), (_URI_A, 11, 6)]
+
+
+def test_references_with_a_long_run_of_dots_finish():
+    """Each ' .' used to double the time this takes."""
+    documents = {_URI_A: _MOTOR_SOURCE, _URI_B: f"Speed{' .' * 5000}\n"}
+    assert _find(documents, _URI_A, 2, "Speed") == _MOTOR_SPEED
