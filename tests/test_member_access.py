@@ -54,6 +54,15 @@ DATA_BLOCK "PlantDB"
    END_VAR
 BEGIN
 END_DATA_BLOCK
+
+DATA_BLOCK "RecipeDB"
+VERSION : 0.1
+NON_RETAIN
+   STRUCT
+      level : Int;
+   END_STRUCT;
+BEGIN
+END_DATA_BLOCK
 """
 
 # "{}" is replaced by the expression under test, on line _EXPR_LINE.
@@ -185,3 +194,23 @@ def test_outline_shows_type_and_structure_fields():
     limits = motor.children[2]
     assert [child.name for child in limits.children] == ["high", "stages"]
     assert [child.name for child in limits.children[1].children] == ["low"]
+
+
+def test_outline_shows_fields_of_data_block_struct():
+    recipe = get_document_symbols(parse_scl(_TYPES, _TYPES_URI))[-1]
+    assert recipe.name == "RecipeDB"
+    assert [field.name for field in recipe.children[0].children] == ["level"]
+
+
+def test_data_block_with_struct_acts_like_one_with_var():
+    """Issue #52: the same features work when the fields stand in a STRUCT."""
+    document, cursor, source, table = _setup('"RecipeDB".level')
+    hover = get_hover(document, cursor, source, table)
+    assert hover is not None and "level** : INT" in hover.contents.value
+    location = get_definition(document, cursor, source, table)
+    assert location is not None and location.uri == _TYPES_URI
+    assert _TYPES.splitlines()[location.range.start.line].strip() == "level : Int;"
+
+    dot = source.splitlines()[_EXPR_LINE].index(".")
+    items = get_completions(document, lsp.Position(_EXPR_LINE, dot + 1), source, table).items
+    assert [item.label for item in items] == ["level"]

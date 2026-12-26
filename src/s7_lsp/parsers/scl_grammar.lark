@@ -50,9 +50,19 @@ _code_rest: ATTRIBUTE? version var_section* code_body
 _db_rest: (ATTRIBUTE? ":")? db_type_spec? _db_tail
         | ATTRIBUTE db_type_spec _db_tail
 
-_db_tail: ATTRIBUTE? version var_section* db_body
-        | ATTRIBUTE? var_section+ db_body
+// Fields are declared in VAR sections or in one STRUCT, or come from a type. TIA
+// Portal exports the type after VERSION and NON_RETAIN, not next to the name.
+_db_tail: ATTRIBUTE? version db_retain_flag? _db_decl
+        | ATTRIBUTE? db_retain_flag _db_decl
+        | ATTRIBUTE? (var_section+ | db_struct) db_body
         | bare_db_body
+
+_db_decl: (var_section* | db_struct | db_type_spec) db_body
+
+db_struct: struct_decl ";"?
+
+// Applies to the whole data block, unlike retain_flag in a VAR section.
+db_retain_flag: "RETAIN"i | "NON_RETAIN"i
 
 // DB can be typed: DATA_BLOCK "MyDB" "MyUDT" or DATA_BLOCK "MyDB" "MyFB".
 // VAR_NAME instead of name_ref, because an initial value ("x := 1;") may stand
