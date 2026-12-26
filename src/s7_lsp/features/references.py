@@ -78,8 +78,20 @@ def get_references(
         else:
             pattern = re.compile(r"\b" + re.escape(symbol.name) + r"\b", re.IGNORECASE)
 
+        # Another block in the file may have its own variable of the same name.
+        # Outside the defining block only a member access can be this variable.
+        block = symbol_table.get_block_at(target_uri, symbol.definition_range_start_line)
+        block_lines = (
+            (block.definition_range_start_line, block.definition_range_end_line)
+            if block is not None
+            else None
+        )
         locations = _find_occurrences(
-            target_source, pattern, target_uri, quoted_identifier=symbol.name
+            target_source,
+            pattern,
+            target_uri,
+            quoted_identifier=symbol.name,
+            block_lines=block_lines,
         )
 
         if include_declaration:
@@ -114,16 +126,28 @@ def get_references(
 
 
 def _find_occurrences(
-    source: str, pattern: re.Pattern, uri: str, *, quoted_identifier: str | None = None
+    source: str,
+    pattern: re.Pattern,
+    uri: str,
+    *,
+    quoted_identifier: str | None = None,
+    block_lines: tuple[int, int] | None = None,
 ) -> list[lsp.Location]:
-    """Scan *source* line-by-line for *pattern* and return LSP Location objects."""
+    """Scan *source* line-by-line for *pattern* and return LSP Location objects.
+
+    When *block_lines* (first, last; inclusive) is given, a match on any other
+    line only counts if it follows a dot, as in ``"DB".member``.
+    """
     if not source:
         return []
     locations: list[lsp.Location] = []
     masked = mask_non_code(source, quoted_identifier=quoted_identifier)
     for line_num, line_text in enumerate(masked.splitlines()):
+        in_block = block_lines is None or block_lines[0] <= line_num <= block_lines[1]
         for match in pattern.finditer(line_text):
             start_char = match.start()
+            if not in_block and not line_text[:start_char].endswith((".", '."')):
+                continue
             end_char = match.end()
             locations.append(
                 lsp.Location(

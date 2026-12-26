@@ -452,3 +452,49 @@ END_FUNCTION_BLOCK
             (loc.range.start.line, loc.range.start.character, loc.range.end.character)
             for loc in result
         ] == expected
+
+
+# ---------------------------------------------------------------------------
+# Same variable name in another block of the file
+# ---------------------------------------------------------------------------
+
+_SAME_NAME_SOURCE = """\
+DATA_BLOCK "MotorDB"
+   VAR
+      Speed : Int;
+   END_VAR
+BEGIN
+END_DATA_BLOCK
+
+FUNCTION_BLOCK "FirstFB"
+   VAR
+      Speed : Int;
+   END_VAR
+BEGIN
+   #Speed := 1;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK "SecondFB"
+   VAR
+      Speed : Int;
+   END_VAR
+BEGIN
+   #Speed := "MotorDB".Speed;
+END_FUNCTION_BLOCK
+"""
+
+
+def _same_name_references(line: int, character: int) -> list[tuple[int, int]]:
+    doc = parse_scl(_SAME_NAME_SOURCE, _URI_A)
+    symbols = SymbolTable()
+    symbols.add_from_document(_URI_A, doc.blocks)
+    result = get_references(doc, _pos(line, character), _SAME_NAME_SOURCE, symbols)
+    return [(loc.range.start.line, loc.range.start.character) for loc in result]
+
+
+def test_references_skip_same_name_in_other_block():
+    assert _same_name_references(12, 5) == [(12, 3)]
+
+
+def test_references_on_db_member_keep_uses_in_other_blocks():
+    assert _same_name_references(2, 7) == [(2, 6), (20, 23)]
