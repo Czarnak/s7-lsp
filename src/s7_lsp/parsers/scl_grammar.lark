@@ -24,24 +24,29 @@ start: compilation_unit*
 // writes ahead of every exported block, e.g.:
 //   { S7_EditorMode := 'SCL'; S7_Optimized := 'TRUE' }
 //   FUNCTION_BLOCK "Name"
-function_block: ATTRIBUTE? "FUNCTION_BLOCK"i name_ref _code_rest "END_FUNCTION_BLOCK"i
+function_block: ATTRIBUTE? "FUNCTION_BLOCK"i name_ref _header_info? _code_rest "END_FUNCTION_BLOCK"i
 
 // "Void" (no return value) is read as a type name.
-function_decl: ATTRIBUTE? "FUNCTION"i name_ref ":" type_ref _code_rest "END_FUNCTION"i
+function_decl: ATTRIBUTE? "FUNCTION"i name_ref ":" type_ref _header_info? _code_rest "END_FUNCTION"i
 
-organization_block: ATTRIBUTE? "ORGANIZATION_BLOCK"i name_ref _code_rest "END_ORGANIZATION_BLOCK"i
+organization_block: ATTRIBUTE? "ORGANIZATION_BLOCK"i name_ref _header_info? _code_rest "END_ORGANIZATION_BLOCK"i
 
 // DB type spec may be juxtaposed (DATA_BLOCK "Name" "Type") or colon-separated
 // (DATA_BLOCK "Name" : "Type") — both occur in real exports.
 data_block: ATTRIBUTE? "DATA_BLOCK"i name_ref _db_rest "END_DATA_BLOCK"i
 
-type_decl: ATTRIBUTE? "TYPE"i name_ref ATTRIBUTE? version? struct_decl ";"? "END_TYPE"i
+type_decl: ATTRIBUTE? "TYPE"i name_ref _type_header? struct_decl ";"? "END_TYPE"i
+
+_type_header: _header_info
+            | _header_info? ATTRIBUTE _header_info?
+            | (_header_info? ATTRIBUTE)? _header_info? version _header_info?
 
 // Everything after a code block's header line. A pragma there belongs to the
-// header only when VERSION, a VAR section or BEGIN follows it. Otherwise it is
-// the first statement, e.g. the pragma of a NETWORK. Spelling the cases out
-// keeps the two readings apart.
-_code_rest: ATTRIBUTE? version var_section* code_body
+// header only when VERSION, a VAR section, BEGIN or a line such as "AUTHOR : x"
+// follows it. Otherwise it is the first statement, e.g. the pragma of a NETWORK.
+// Spelling the cases out keeps the two readings apart.
+_code_rest: (ATTRIBUTE _header_info?)? version _header_info? var_section* code_body
+          | ATTRIBUTE _header_info var_section* code_body
           | ATTRIBUTE? var_section+ code_body
           | ATTRIBUTE begin_body
           | code_body
@@ -52,10 +57,20 @@ _db_rest: (ATTRIBUTE? ":")? db_type_spec? _db_tail
 
 // Fields are declared in VAR sections or in one STRUCT, or come from a type. TIA
 // Portal exports the type after VERSION and NON_RETAIN, not next to the name.
-_db_tail: ATTRIBUTE? version db_retain_flag? _db_decl
-        | ATTRIBUTE? db_retain_flag _db_decl
-        | ATTRIBUTE? (var_section+ | db_struct) db_body
-        | bare_db_body
+_db_tail: _db_plain
+        | _header_info (_db_plain | ATTRIBUTE? db_type_spec db_body)
+        | _header_info? ATTRIBUTE _header_info _db_after_info
+
+// Without header lines, a pragma can also belong to the body.
+_db_plain: ATTRIBUTE? version _header_info? db_retain_flag? _db_decl
+         | ATTRIBUTE? db_retain_flag _db_decl
+         | ATTRIBUTE? (var_section+ | db_struct) db_body
+         | bare_db_body
+
+// After "{ ... } AUTHOR : x" the header's pragma is known, so the next one is
+// always the body's.
+_db_after_info: version _header_info? db_retain_flag? _db_decl
+              | db_retain_flag? _db_decl
 
 _db_decl: (var_section* | db_struct | db_type_spec) db_body
 
@@ -71,6 +86,10 @@ db_type_spec: db_type_name
 
 ?db_type_name: QUOTED_IDENT -> quoted_name
              | VAR_NAME     -> plain_name
+
+// TITLE, AUTHOR, FAMILY and NAME lines. TIA Portal exports TITLE before the pragma
+// and the others between it and VERSION, but any order is accepted.
+_header_info: _HEADER_LINE+
 
 version: "VERSION"i ":" VERSION_NUM
 
@@ -369,6 +388,13 @@ ASSIGN_OP: "+=" | "-=" | "*=" | "/=" | "?="
 
 // Version number: 0.1, 1.0, etc.
 VERSION_NUM: /\d+\.\d+/
+
+// One header line. TITLE is free text up to the end of the line. The others take
+// one quoted or plain word and nothing after it, because without BEGIN a jump
+// label ("NAME: #x := 1;") may stand in the same place. The leading underscore
+// keeps the lines out of the parse tree. Keep TITLE in sync with _NON_CODE in
+// scl_parser.py.
+_HEADER_LINE.5: /TITLE[ \t]*=[^\n]*|(?:AUTHOR|FAMILY|NAME)[ \t]*:[ \t]*(?:'[^'\n]*'|[\w.\-]+)(?=[ \t\r]*(?:\n|$|\/\/|\(\*|\/\*))/i
 
 // Region title — rest of line after REGION keyword
 REGION_TITLE.5: / +[^\n]+/

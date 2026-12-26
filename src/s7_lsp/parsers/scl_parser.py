@@ -173,11 +173,13 @@ def _parse_error_diagnostic(e: UnexpectedInput) -> Diagnostic:
 # Upper bound on re-parses per document; each one recovers a separate block.
 _MAX_RECOVERIES = 32
 
-# Comments, strings, quoted identifiers, pragmas and free-text REGION titles.
-# They are masked before looking for block keywords, so a keyword inside them
-# ("REGION Begin of cycle") is never taken for code.
+# Comments, strings, quoted identifiers, pragmas and the free text of REGION and
+# TITLE lines. They are masked before looking for block keywords, so a keyword inside them
+# ("REGION Begin of cycle") is never taken for code. An apostrophe in a title
+# ("TITLE = Don't stop") must not start a string either.
 _NON_CODE = re.compile(
-    r"(?i)(?<![#.\w])(?:END_)?REGION(?!\w)[^\n]*"
+    r"(?im)(?<![#.\w])(?:END_)?REGION(?!\w)[^\n]*"
+    r"|^[ \t]*TITLE[ \t]*=[^\n]*"
     r"|//[^\n]*"
     r"|\(/\*(?:[^*]|\*(?!/\)))*\*/\)"
     r"|/\*(?:[^*]|\*(?!/))*\*/"
@@ -206,7 +208,7 @@ def _blank_span(text: str, start: int, end: int) -> str:
 
 
 def mask_non_code(source: str, *, quoted_identifier: str | None = None) -> str:
-    """Blank comments, strings, quoted identifiers, pragmas and REGION titles.
+    """Blank comments, strings, quoted identifiers, pragmas and titles.
 
     Line breaks are kept, so a position in the result is the same position in
     *source*. The semantic checks rely on this to report correct ranges.
@@ -569,9 +571,10 @@ def _clean_expected_tokens(expected: set[str]) -> list[str]:
     In the middle of an expression nearly every operator is allowed, and listing
     those helps nobody. If the statement could have ended here, only the token
     that ends it is shown, e.g. "';'" or "THEN". Otherwise a short list is shown
-    completely and a long one not at all.
+    completely and a long one not at all. Tokens starting with "_" are internal
+    names, e.g. _HEADER_LINE, that would mean nothing to the user.
     """
-    names = {t for t in expected if not t.startswith(("__ANON_", "$"))}
+    names = {t for t in expected if not t.startswith(("_", "$"))}
     closers = names & _CLOSING_TOKENS
     if closers:
         names = closers
