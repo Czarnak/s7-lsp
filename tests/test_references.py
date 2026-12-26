@@ -627,3 +627,162 @@ BEGIN
 END_FUNCTION_BLOCK
 """
     assert _references_in(source, 5) == [4]
+
+
+# ---------------------------------------------------------------------------
+# Members: start on a use, quoted-only names, other open files (#48)
+# ---------------------------------------------------------------------------
+
+
+def _find(documents: dict[str, str], uri: str, line: int, text: str) -> list[tuple[str, int, int]]:
+    """Search from the last *text* in *line* and return (uri, line, character)."""
+    symbols = SymbolTable()
+    parsed = {}
+    for doc_uri, source in documents.items():
+        parsed[doc_uri] = parse_scl(source, doc_uri)
+        symbols.add_from_document(doc_uri, parsed[doc_uri].blocks)
+    character = documents[uri].splitlines()[line].rindex(text)
+    result = get_references(
+        parsed[uri], _pos(line, character), documents[uri], symbols, documents=documents
+    )
+    return [(loc.uri, loc.range.start.line, loc.range.start.character) for loc in result]
+
+
+_DB_SOURCE = """\
+DATA_BLOCK "RandomDB"
+   VAR
+      "1" : Int;
+      level : Int := 1;
+   END_VAR
+BEGIN
+   "1" := 3;
+END_DATA_BLOCK
+"""
+
+_DB_USER_SOURCE = """\
+FUNCTION_BLOCK "FB_Test"
+   VAR
+      x : Int;
+      level : Int;
+   END_VAR
+BEGIN
+   #x := "RandomDB"."1";
+   #x := #x + 1;
+   #x := "RandomDB".level;
+   #level := 1;
+END_FUNCTION_BLOCK
+"""
+
+
+@pytest.mark.parametrize(
+    ("uri", "line", "text", "expected"),
+    [
+        (_URI_A, 2, "1", [(_URI_A, 2, 7), (_URI_A, 6, 4), (_URI_B, 6, 21)]),
+        (_URI_B, 6, "1", [(_URI_A, 2, 7), (_URI_A, 6, 4), (_URI_B, 6, 21)]),
+        (_URI_A, 3, "level", [(_URI_A, 3, 6), (_URI_B, 8, 20)]),
+        (_URI_B, 8, "level", [(_URI_A, 3, 6), (_URI_B, 8, 20)]),
+        # The function block's own variable is not the DB member.
+        (_URI_B, 3, "level", [(_URI_B, 3, 6), (_URI_B, 9, 4)]),
+        # A search that starts on '#name' stays in its block.
+        (_URI_B, 9, "level", [(_URI_B, 9, 3)]),
+    ],
+)
+def test_references_on_db_members_across_files(uri, line, text, expected):
+    documents = {_URI_A: _DB_SOURCE, _URI_B: _DB_USER_SOURCE}
+    assert _find(documents, uri, line, text) == expected
+
+
+_MOTOR_SOURCE = """\
+FUNCTION_BLOCK "Motor"
+   VAR_INPUT
+      Speed : Int;
+   END_VAR
+BEGIN
+   #Speed := 1;
+END_FUNCTION_BLOCK
+"""
+
+_PLANT_SOURCE = """\
+FUNCTION_BLOCK "Plant"
+   VAR
+      Speed : Int;
+      m : "Motor";
+   END_VAR
+BEGIN
+   #m(Speed := #Speed);
+   #m.Speed := 3;
+   #m(Speed
+      := 3);
+   #m(Speed // comment
+
+      := 3);
+END_FUNCTION_BLOCK
+"""
+
+_MOTOR_SPEED = [(_URI_A, 2, 6), (_URI_A, 5, 4)]
+_PLANT_USES = [(_URI_B, 6, 6), (_URI_B, 7, 6), (_URI_B, 8, 6), (_URI_B, 10, 6)]
+
+
+@pytest.mark.parametrize(
+    ("uri", "line", "text"),
+    [
+        (_URI_A, 2, "Speed"),
+        (_URI_B, 6, "Speed := "),
+        (_URI_B, 7, "Speed"),
+        (_URI_B, 8, "Speed"),
+        (_URI_B, 10, "Speed"),
+    ],
+)
+def test_references_on_an_instance_member_are_the_same_from_every_use(uri, line, text):
+    documents = {_URI_A: _MOTOR_SOURCE, _URI_B: _PLANT_SOURCE}
+    assert _find(documents, uri, line, text) == _MOTOR_SPEED + _PLANT_USES
+
+
+def test_references_skip_members_with_the_same_name_in_the_own_block():
+    documents = {_URI_A: _MOTOR_SOURCE, _URI_B: _PLANT_SOURCE}
+    assert _find(documents, _URI_B, 2, "Speed") == [(_URI_B, 2, 6), (_URI_B, 6, 16)]
+
+
+@pytest.mark.parametrize("copy_first", [True, False])
+def test_references_with_the_declaring_block_open_in_two_files(copy_first):
+    uri_copy = "file:///workspace/copy.scl"
+    documents = {_URI_A: _MOTOR_SOURCE, _URI_B: _PLANT_SOURCE}
+    copy = {uri_copy: _MOTOR_SOURCE}
+    documents = copy | documents if copy_first else documents | copy
+    result = _find(documents, _URI_A, 2, "Speed")
+    assert set(result) >= {*_MOTOR_SPEED, *_PLANT_USES}
+
+
+@pytest.mark.parametrize(
+    "use", ["#unknown.Speed", "#m . Speed", "#unknown(Speed := 1)", '"FC"(Speed := 1)']
+)
+def test_references_from_an_unresolved_member_find_nothing(use):
+    source = _PLANT_SOURCE.replace("#m.Speed := 3", use)
+    assert _find({_URI_B: source}, _URI_B, 7, "Speed") == []
+
+
+def test_references_on_an_inline_struct_field():
+    source = """\
+FUNCTION_BLOCK "F"
+   VAR
+      s : STRUCT
+         Speed : Int;
+      END_STRUCT;
+      t : STRUCT
+         Speed : Int;
+      END_STRUCT;
+      Speed : Int;
+   END_VAR
+BEGIN
+   #s.Speed := 1;
+   #t.Speed := 2;
+   #Speed := 3;
+END_FUNCTION_BLOCK
+"""
+    assert _find({_URI_A: source}, _URI_A, 11, "Speed") == [(_URI_A, 3, 9), (_URI_A, 11, 6)]
+
+
+def test_references_with_a_long_run_of_dots_finish():
+    """Each ' .' used to double the time this takes."""
+    documents = {_URI_A: _MOTOR_SOURCE, _URI_B: f"Speed{' .' * 5000}\n"}
+    assert _find(documents, _URI_A, 2, "Speed") == _MOTOR_SPEED
