@@ -1702,6 +1702,79 @@ def test_data_block_header_forms_parse(header, begin):
     assert len(list(doc.tree.find_data("db_assign"))) == 2
 
 
+# Forms found in real TIA Portal exports: NON_RETAIN after VERSION, and the fields in
+# a STRUCT instead of a VAR section (issues #52 and #53).
+_DB_VAR = "VAR\n    level : Int;\nEND_VAR"
+_DB_STRUCT = "STRUCT\n    level : Int;\nEND_STRUCT;"
+
+
+@pytest.mark.parametrize("pragma", ["", "{ S7_Optimized_Access := 'FALSE' }"])
+@pytest.mark.parametrize("version", ["", "VERSION : 0.1"])
+@pytest.mark.parametrize("retain", ["", "RETAIN", "NON_RETAIN"])
+@pytest.mark.parametrize(
+    ("declaration", "names"),
+    [
+        pytest.param(_DB_VAR, ["level"], id="var"),
+        pytest.param(_DB_VAR.replace("VAR\n", "VAR RETAIN\n", 1), ["level"], id="var-retain"),
+        pytest.param(_DB_STRUCT, ["level"], id="struct"),
+        pytest.param(_DB_STRUCT.rstrip(";"), ["level"], id="struct-no-semicolon"),
+        pytest.param('"MyUDT"', [], id="type"),
+    ],
+)
+@pytest.mark.parametrize("body", ["BEGIN\n    level := 3;", "BEGIN", "level := 3;", ""])
+def test_data_block_declaration_forms_parse(pragma, version, retain, declaration, names, body):
+    header = "\n".join(part for part in (pragma, version, retain, declaration, body) if part)
+    doc = parse_scl(f'DATA_BLOCK "RecipeDB"\n{header}\nEND_DATA_BLOCK\n', _SCL_URI)
+    assert doc.diagnostics == []
+    assert _var_names(doc.blocks[0]) == names
+    assert len(list(doc.tree.find_data("db_assign"))) == body.count(":=")
+
+
+def test_data_block_struct_fields_reach_the_ast():
+    """The snippet from issue #52, with the header lines of a real export."""
+    source = """\
+DATA_BLOCK "RecipeDB"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+NON_RETAIN
+   STRUCT
+      level : Int;
+      motor : Struct
+         speed : Real;
+      END_STRUCT;
+   END_STRUCT;
+BEGIN
+   level := 3;
+END_DATA_BLOCK
+
+FUNCTION_BLOCK "FB_Test"
+   VAR
+      x : Int;
+   END_VAR
+BEGIN
+   #x := "RecipeDB".level;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    db, fb = doc.blocks
+    assert db.version == "0.1"
+    (section,) = db.var_sections
+    assert section.kind == VarSectionKind.VAR
+    assert (section.range.start.line, section.range.end.line) == (4, 9)
+    level, motor = section.declarations
+    assert (level.name, level.type_name, level.range.start.line) == ("level", "INT", 5)
+    assert [(f.name, f.type_name) for f in motor.fields] == [("speed", "REAL")]
+    assert _var_names(fb) == ["x"]
+
+
+def test_type_struct_is_not_a_var_section():
+    """Catches: the STRUCT of a TYPE being listed twice, as fields and as a section."""
+    doc = parse_scl('TYPE "T"\nSTRUCT\n    a : Int;\nEND_STRUCT;\nEND_TYPE\n', _SCL_URI)
+    assert doc.blocks[0].var_sections == []
+    assert [f.name for f in doc.blocks[0].fields] == ["a"]
+
+
 def test_void_function_keeps_return_type():
     doc = parse_scl('FUNCTION "F" : Void\n#x := 1;\nEND_FUNCTION\n', _SCL_URI)
     assert doc.diagnostics == []

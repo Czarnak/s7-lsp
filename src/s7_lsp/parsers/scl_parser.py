@@ -362,7 +362,11 @@ def _extract_attribute(node: Tree) -> str | None:
 
 
 def _extract_var_sections(node: Tree) -> list[VarSection]:
-    """Extract all VAR sections from a block."""
+    """Extract all VAR sections from a block.
+
+    The STRUCT of a data block counts as one plain VAR section, so that every
+    feature treats its fields like fields declared in VAR ... END_VAR.
+    """
     sections: list[VarSection] = []
 
     for child in node.children:
@@ -370,6 +374,14 @@ def _extract_var_sections(node: Tree) -> list[VarSection]:
             section = _extract_var_section(child)
             if section is not None:
                 sections.append(section)
+        elif isinstance(child, Tree) and child.data == "db_struct":
+            sections.append(
+                VarSection(
+                    kind=VarSectionKind.VAR,
+                    declarations=_extract_var_decls(child.children[0], VarSectionKind.VAR),
+                    range=_tree_range(child),
+                )
+            )
 
     return sections
 
