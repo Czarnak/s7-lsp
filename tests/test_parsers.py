@@ -1775,6 +1775,142 @@ def test_type_struct_is_not_a_var_section():
     assert [f.name for f in doc.blocks[0].fields] == ["a"]
 
 
+# Header lines such as TITLE and AUTHOR (issue #56). The values are taken from real
+# exports or made as awkward as the free text allows.
+_HEADER_BLOCKS = {
+    "fb": (
+        'FUNCTION_BLOCK "B"',
+        "VAR\n    x : Int;\nEND_VAR",
+        "BEGIN\n    #x := 1;\nEND_FUNCTION_BLOCK",
+    ),
+    "fc": (
+        'FUNCTION "B" : Void',
+        "VAR_TEMP\n    x : Int;\nEND_VAR",
+        "BEGIN\n    #x := 1;\nEND_FUNCTION",
+    ),
+    "ob": (
+        'ORGANIZATION_BLOCK "B"',
+        "VAR_TEMP\n    x : Int;\nEND_VAR",
+        "BEGIN\n    #x := 1;\nEND_ORGANIZATION_BLOCK",
+    ),
+    "db-var": (
+        'DATA_BLOCK "B"',
+        "NON_RETAIN\nVAR\n    x : Int;\nEND_VAR",
+        "BEGIN\n    x := 1;\nEND_DATA_BLOCK",
+    ),
+    "db-struct": (
+        'DATA_BLOCK "B"',
+        "STRUCT\n    x : Int;\nEND_STRUCT;",
+        "BEGIN\n    x := 1;\nEND_DATA_BLOCK",
+    ),
+    "db-type": ('DATA_BLOCK "B"', '"T"', "BEGIN\n    x := 1;\nEND_DATA_BLOCK"),
+    "type": ('TYPE "B"', "STRUCT\n    x : Int;\nEND_STRUCT;", "END_TYPE"),
+}
+_HEADER_PRAGMA = "{ S7_Optimized_Access := 'TRUE' }"
+
+
+@pytest.mark.parametrize("block", _HEADER_BLOCKS)
+@pytest.mark.parametrize("version", ["", "VERSION : 0.1"])
+@pytest.mark.parametrize(
+    "lines",
+    [
+        pytest.param(("TITLE = Hello world",), id="title"),
+        pytest.param(("AUTHOR : tester",), id="author"),
+        pytest.param(("FAMILY : demo",), id="family"),
+        pytest.param(("NAME : LGF_BitTest",), id="name"),
+        pytest.param((_HEADER_PRAGMA, "AUTHOR : tester"), id="pragma-author"),
+        pytest.param(("TITLE = Hello world", _HEADER_PRAGMA), id="title-pragma"),
+        pytest.param(
+            ("TITLE = Hello world", _HEADER_PRAGMA, "AUTHOR : tester", "FAMILY : demo"),
+            id="issue-56",
+        ),
+        pytest.param(
+            (
+                "TITLE = Connection Parameters FOR TCON",
+                _HEADER_PRAGMA,
+                "AUTHOR : 'First Last'",
+                "FAMILY : LGF // library",
+                "NAME : '1'",
+            ),
+            id="all",
+        ),
+    ],
+)
+def test_header_lines_parse(block, version, lines):
+    header, declaration, rest = _HEADER_BLOCKS[block]
+    source = "\n".join(p for p in (header, *lines, version, declaration, rest) if p) + "\n"
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    (parsed,) = doc.blocks
+    fields = [f.name for f in parsed.fields] if block == "type" else _var_names(parsed)
+    assert fields == ([] if block == "db-type" else ["x"])
+    assert parsed.version == ("0.1" if version else None)
+    assert parsed.attribute == (_HEADER_PRAGMA if _HEADER_PRAGMA in lines else None)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "TITLE =",
+        "TITLE ='Check infinite values'",
+        'TITLE = "Main Program Sweep (Cycle)"',
+        "TITLE = Don't stop",
+        "TITLE = UDT_FlowControl | vyen (* {",
+        "title = Begin of FUNCTION",
+    ],
+)
+def test_title_is_free_text(title):
+    """The statement error also checks that the title doesn't disturb error recovery,
+    e.g. by an apostrophe that is taken for the start of a string."""
+    source = f"""\
+FUNCTION_BLOCK "B"
+{title}
+VERSION : 0.1
+VAR
+    x : Int;
+END_VAR
+BEGIN
+    #x := 1;
+END_FUNCTION_BLOCK
+// it's the end
+"""
+    assert parse_scl(source, _SCL_URI).diagnostics == []
+    doc = parse_scl(source.replace("#x := 1;", "#x := := 1;"), _SCL_URI)
+    assert [d.range.start.line for d in doc.diagnostics] == [7]
+    assert _var_names(doc.blocks[0]) == ["x"]
+
+
+@pytest.mark.parametrize("name", ["TITLE", "AUTHOR", "FAMILY", "NAME"])
+def test_header_words_are_still_names_in_code(name):
+    """Catches: a variable or jump label being swallowed as a header line. There is no
+    BEGIN, so the first statement stands where a header line could."""
+    source = f"""\
+FUNCTION_BLOCK "B"
+VERSION : 0.1
+    {name}: #x := 1;
+    {name} := 2;
+    GOTO {name};
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert len(list(doc.tree.find_data("jump_label"))) == 1
+    assert len(list(doc.tree.find_data("assignment"))) == 2
+    doc = parse_scl(source.replace(f"{name}: #x := 1;", f"{name} := 1;"), _SCL_URI)
+    assert doc.diagnostics == []
+
+
+def test_error_message_hides_internal_token_names():
+    """Catches: "expected: ..., _HEADER_LINE" in a message shown to the user."""
+    (diagnostic,) = parse_scl('TYPE "T"\nfoo\nEND_TYPE\n', _SCL_URI).diagnostics
+    assert diagnostic.message.endswith("(expected: ATTRIBUTE, STRUCT, VERSION)")
+
+
+def test_header_line_is_an_error_among_statements():
+    source = 'FUNCTION_BLOCK "B"\nBEGIN\n    AUTHOR : tester\nEND_FUNCTION_BLOCK\n'
+    assert parse_scl(source, _SCL_URI).diagnostics != []
+
+
 def test_void_function_keeps_return_type():
     doc = parse_scl('FUNCTION "F" : Void\n#x := 1;\nEND_FUNCTION\n', _SCL_URI)
     assert doc.diagnostics == []
