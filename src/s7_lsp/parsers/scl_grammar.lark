@@ -62,22 +62,24 @@ _db_tail: _db_plain
         | _header_info? ATTRIBUTE _header_info _db_after_info
 
 // Without header lines, a pragma can also belong to the body.
-_db_plain: ATTRIBUTE? version _header_info? db_retain_flag? _db_decl
-         | ATTRIBUTE? db_retain_flag _db_decl
+_db_plain: ATTRIBUTE? version _header_info? _db_flags? _db_decl
+         | ATTRIBUTE? _db_flags _db_decl
          | ATTRIBUTE? (var_section+ | db_struct) db_body
          | bare_db_body
 
 // After "{ ... } AUTHOR : x" the header's pragma is known, so the next one is
 // always the body's.
-_db_after_info: version _header_info? db_retain_flag? _db_decl
-              | db_retain_flag? _db_decl
+_db_after_info: version _header_info? _db_flags? _db_decl
+              | _db_flags? _db_decl
 
 _db_decl: (var_section* | db_struct | db_type_spec) db_body
 
 db_struct: struct_decl ";"?
 
-// Applies to the whole data block, unlike retain_flag in a VAR section.
-db_retain_flag: "RETAIN"i | "NON_RETAIN"i
+// Apply to the whole data block, unlike retain_flag in a VAR section.
+_db_flags: db_flag+
+
+db_flag: "RETAIN"i | "NON_RETAIN"i | "READ_ONLY"i
 
 // DB can be typed: DATA_BLOCK "MyDB" "MyUDT" or DATA_BLOCK "MyDB" "MyFB".
 // VAR_NAME instead of name_ref, because an initial value ("x := 1;") may stand
