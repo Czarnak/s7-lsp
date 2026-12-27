@@ -1730,6 +1730,17 @@ def test_data_block_declaration_forms_parse(pragma, version, retain, declaration
     assert len(list(doc.tree.find_data("db_assign"))) == body.count(":=")
 
 
+@pytest.mark.parametrize("flags", ["READ_ONLY", "NON_RETAIN\nREAD_ONLY", "READ_ONLY\nNON_RETAIN"])
+@pytest.mark.parametrize(
+    ("declaration", "names"), [(_DB_VAR, ["level"]), (_DB_STRUCT, ["level"]), ('"MyUDT"', [])]
+)
+def test_read_only_data_block_parses(flags, declaration, names):
+    source = f'DATA_BLOCK "D"\nVERSION : 0.1\n{flags}\n{declaration}\nBEGIN\nEND_DATA_BLOCK\n'
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+    assert _var_names(doc.blocks[0]) == names
+
+
 def test_data_block_struct_fields_reach_the_ast():
     """The snippet from issue #52, with the header lines of a real export."""
     source = """\
