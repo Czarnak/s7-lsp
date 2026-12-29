@@ -814,6 +814,27 @@ END_FUNCTION_BLOCK
     assert doc.diagnostics == []
 
 
+def test_function_string_return_type_is_extracted():
+    """A FUNCTION returning String or WString keeps its return type, so hover
+    and the outline show it like any other return type."""
+    source = """\
+FUNCTION "GetName" : String
+    VAR_INPUT
+        Id : Int;
+    END_VAR
+BEGIN
+    #GetName := 'abc';
+END_FUNCTION
+
+FUNCTION "GetWName" : WString
+BEGIN
+    #GetWName := 'abc';
+END_FUNCTION
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert [b.return_type for b in doc.blocks] == ["STRING", "WSTRING"]
+
+
 def test_qualified_type_ref_parses():
     """A dotted type reference (e.g. "_.Button" for a type nested under a
     namespace) parses as a type."""
