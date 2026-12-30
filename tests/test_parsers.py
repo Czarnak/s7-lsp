@@ -1210,6 +1210,18 @@ END_FUNCTION_BLOCK
     assert doc.diagnostics == []
 
 
+@pytest.mark.parametrize(
+    "literal",
+    [
+        pytest.param("T#1h__30m", id="doubled-underscore"),
+        pytest.param("T#1h_", id="trailing-underscore"),
+    ],
+)
+def test_malformed_time_literal_separator_is_reported(literal):
+    doc = _parse_statements(f"#x := {literal};")
+    assert len(_errors(doc)) == 1
+
+
 # ---------------------------------------------------------------------------
 # Error recovery: a syntax error inside a block's statement section must not
 # discard that block's declarations. Without recovery the whole file drops to
