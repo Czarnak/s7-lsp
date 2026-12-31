@@ -1179,6 +1179,22 @@ END_FUNCTION_BLOCK
     assert len(_errors(doc)) == 1
 
 
+def test_s5time_literal_parses():
+    """An S5TIME duration literal, short "S5T#" or long "S5TIME#" prefix,
+    parses like the other time literals."""
+    source = """\
+FUNCTION_BLOCK "TestFB"
+    VAR
+        Delay : S5Time := S5T#10s;
+    END_VAR
+    #Delay := S5TIME#2h46m30s;
+    #Delay := s5t#1m_500ms;
+END_FUNCTION_BLOCK
+"""
+    doc = parse_scl(source, _SCL_URI)
+    assert doc.diagnostics == []
+
+
 def test_dtl_literal_parses():
     """A DTL# date-and-time literal (e.g. "DTL#1990-01-01-00:00:00") parses,
     not just the DT#/DATE_AND_TIME# variants."""

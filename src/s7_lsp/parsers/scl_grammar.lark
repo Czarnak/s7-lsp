@@ -373,6 +373,7 @@ param_name: VAR_NAME | QUOTED_IDENT
         | DATE_LITERAL        -> date_lit
         | TOD_LITERAL         -> tod_lit
         | DT_LITERAL          -> dt_lit
+        | S5TIME_LITERAL      -> s5time_lit
         | STRING              -> string_lit
         | "TRUE"i             -> true_lit
         | "FALSE"i            -> false_lit
@@ -474,6 +475,9 @@ TOD_LITERAL.3: /(?:LTIME_OF_DAY#|LTOD#|TIME_OF_DAY#|TOD#)\d{2}:\d{2}:\d{2}(?:\.\
 
 // Date and time: DT#2024-01-15-12:30:00.0, DTL#1990-01-01-00:00:00
 DT_LITERAL.3: /(?:LDATE_AND_TIME#|LDT#|DATE_AND_TIME#|DTL#|DT#)\d{4}-\d{2}-\d{2}-\d{2}:\d{2}:\d{2}(?:\.\d+)?/i
+
+// S5TIME duration: S5T#10s, S5TIME#2h46m30s (hours, minutes, seconds and ms only)
+S5TIME_LITERAL.3: /(?:S5TIME#|S5T#)\d[\d_]*(?:ms|[hms])(?:_?\d[\d_]*(?:ms|[hms]))*/i
 
 // Hex: 16#FF, 16#DEAD_BEEF
 HEX_INT.2: /16#[0-9A-Fa-f_]+/
