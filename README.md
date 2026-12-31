@@ -31,6 +31,8 @@ Phases 1 through 4 from the product roadmap are complete: syntax support, semant
 - **Auto-completion** — keywords, variables, built-in types, UDTs, named parameters, block names, and member access
 - **Resource file support** — `.s7res` parsing, diagnostics, and symbol indexing for `MLC_` entries
 
+Hover, go-to-definition, and find references work with the cursor on any digit in an identifier such as `#sensor12`.
+
 ### Roadmap
 
 - **Grammar hardening and optimization** — broader real-world corpus testing and incremental document sync
