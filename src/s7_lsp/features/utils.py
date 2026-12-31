@@ -258,17 +258,16 @@ def word_at_position(source: str, line: int, character: int) -> WordInfo | None:
         )
 
     # ---- plain or hash-preceded identifier ----------------------------------
-    # ch must be alphanumeric or underscore; otherwise it is an operator.
-    if not (ch.isalpha() or ch == "_"):
+    if not (ch.isalnum() or ch == "_"):
         return None
 
-    # Find identifier body boundaries
+    # Digits can occur under the cursor, but cannot start an unquoted identifier.
     body_start = _ident_start(row, col)
+    if not (row[body_start].isalpha() or row[body_start] == "_"):
+        return None
+
     body_end = _ident_end(row, col)
     word = row[body_start:body_end]
-
-    if not word:
-        return None
 
     # Check for '#' prefix immediately left of body_start
     prefix = ""

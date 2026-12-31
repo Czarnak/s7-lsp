@@ -88,6 +88,25 @@ class TestWordAtPositionPlain:
         assert info is not None
         assert info.word == "_my_var_1"
 
+    @pytest.mark.parametrize(
+        ("source", "name"),
+        [("sensor2A", "sensor2A"), ("#größe12", "größe12"), ("#motor2.speed3", "speed3")],
+    )
+    def test_digits_resolve_to_the_same_word_as_letters(self, source, name):
+        start = source.index(name)
+        expected = word_at_position(source, 0, start)
+        assert expected is not None
+        assert expected.word == name
+        for offset, char in enumerate(name):
+            if char.isdigit():
+                assert word_at_position(source, 0, start + offset) == expected
+
+    @pytest.mark.parametrize("source", ["42", "3.14", "1_000", "#items[12]"])
+    def test_digits_in_numbers_are_not_identifiers(self, source):
+        for col, char in enumerate(source):
+            if char.isdigit():
+                assert word_at_position(source, 0, col) is None
+
     def test_multiline_second_line(self):
         source = src("x := 1;", "result := x + 2;")
         info = word_at_position(source, 1, 0)  # cursor on 'result'
