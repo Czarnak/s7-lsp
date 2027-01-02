@@ -627,6 +627,38 @@ def test_periphery_write_and_read_keep_name_suffix_and_span():
 
 
 @pytest.mark.parametrize(
+    ("statement", "count"),
+    [
+        ('IF "A":P THEN ; ELSIF "B":P THEN ; END_IF;', 2),
+        ('WHILE "A":P DO ; END_WHILE;', 1),
+        ('REPEAT ; UNTIL "A":P END_REPEAT;', 1),
+        ('CASE "A":P OF 1: ; END_CASE;', 1),
+        ('FOR #i := "A":P TO "B":P BY "C":P DO ; END_FOR;', 3),
+        ('"F"("A":P, in := "B":P);', 2),
+        ('#a["I":P] := 1;', 1),
+        ('"A":P += 1; "B":P ?= 1;', 2),
+        ('"A":P := "B":P := 1;', 2),
+    ],
+)
+def test_periphery_access_wherever_an_operand_may_stand(statement, count):
+    """Catches: ":P" read as the colon of a label outside of a label position."""
+    doc = _parse_statements(statement)
+    assert doc.diagnostics == []
+    assert len(list(doc.tree.find_data("periphery_ref"))) == count
+
+
+@pytest.mark.parametrize("comment", ["// c := d\n", "(* c *)", "/* c */", "(/* c *) d */)"])
+def test_comment_between_periphery_target_and_assignment(comment):
+    """Catches: a comment form the lookahead of PERIPHERY_TARGET doesn't skip. In a
+    CASE the write then became a branch of its own, without any diagnostic."""
+    write = f'"Valve":P {comment} := 1'
+    doc = _parse_statements(f"{write};")
+    assert doc.diagnostics == []
+    assert len(list(doc.tree.find_data("periphery_ref"))) == 1
+    assert _case_branches(f"0: {write};") == [(["0"], write)]
+
+
+@pytest.mark.parametrize(
     ("operand", "kind"),
     [
         ('"Structured_Tag".Component', "member_access"),
@@ -713,6 +745,22 @@ def test_quoted_case_label_before_p_keeps_its_branch(statement):
     assert _case_branches(f'"Ready":{statement};') == first
     if statement != "p := 2":
         assert _case_branches(f'0: #x := 0; "Ready":{statement};') == [(["0"], "#x := 0"), *first]
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "IF #a THEN ; END_IF",
+        "FOR #i := 0 TO 1 DO ; END_FOR",
+        "WHILE #a DO ; END_WHILE",
+        "REPEAT ; UNTIL #a END_REPEAT",
+    ],
+)
+def test_quoted_case_label_before_p_after_a_block_without_semicolon(statement):
+    """Catches: an END keyword after which no label is expected. The ";" after it
+    is optional."""
+    branches = _case_branches(f'0: {statement} "Ready":P();')
+    assert branches == [(["0"], statement), (['"Ready"'], "P()")]
 
 
 @pytest.mark.parametrize("labels", [["1", '"Ready"'], ['"Low".."High"']])

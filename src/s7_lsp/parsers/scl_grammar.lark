@@ -486,9 +486,10 @@ ABS_ADDRESS: /%(?:[IQMEA](?:X?\d+\.[0-7]|[BWD]\d+(?!\.\d))(?::P)?|DB\d+(?:\.DB(?
 DB_ADDRESS: /%DB(?:X\d+\.[0-7]|[BWD]\d+(?!\.\d))\b/i
 
 // ":P" after a symbolic tag, e.g. "Start":P. PERIPHERY_TARGET is the same text
-// with an assignment after it (spaces and comments may stand in between).
+// with an assignment after it (spaces and comments may stand in between). Keep the
+// comment forms in sync with COMMENT_BLOCK.
 PERIPHERY: /:P(?!\w)/i
-PERIPHERY_TARGET.1: /:P(?!\w)(?=(?:\s|\/\/[^\n]*\n|\(\*(?:[^*]|\*(?!\)))*\*\)|\/\*(?:[^*]|\*(?!\/))*\*\/)*(?::=|[-+*\/?]=))/i
+PERIPHERY_TARGET.1: /:P(?!\w)(?=(?:\s|\/\/[^\n]*\n|\(\/\*(?:[^*]|\*(?!\/\)))*\*\/\)|\(\*(?:[^*]|\*(?!\)))*\*\)|\/\*(?:[^*]|\*(?!\/))*\*\/)*(?::=|[-+*\/?]=))/i
 
 // Date: D#2024-01-15, DATE#2024-01-15
 DATE_LITERAL.3: /(?:LDATE#|LD#|DATE#|D#)\d{4}-\d{2}-\d{2}/i
@@ -539,7 +540,7 @@ SECTION_PRAGMA.5: /\{[^}]*\}(?=[ \t\r]*(?:\n|\/\/|(?:CONSTANT|RETAIN|END_VAR|END
 
 COMMENT_LINE: /\/\/[^\n]*/
 // Three forms: (* ... *), /* ... */ and the multilingual (/* ... */).
-// Keep in sync with _NON_CODE in scl_parser.py.
+// Keep in sync with PERIPHERY_TARGET and with _NON_CODE in scl_parser.py.
 COMMENT_BLOCK: /\(\*([^*]|\*(?!\)))*\*\)|\(\/\*([^*]|\*(?!\/\)))*\*\/\)|\/\*([^*]|\*(?!\/))*\*\//
 
 %ignore COMMENT_LINE

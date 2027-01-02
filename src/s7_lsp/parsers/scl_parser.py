@@ -104,7 +104,10 @@ class _LabelColons(PostLex):
     always_accept = ()
 
     # After these a statement or a CASE label may start.
-    _BOUNDARIES = frozenset({"SEMICOLON", "COLON", "OF", "THEN", "ELSE", "DO", "REPEAT"})
+    # END_REPEAT is here because UNTIL rules a label out and no ";" has to follow.
+    _BOUNDARIES = frozenset(
+        {"SEMICOLON", "COLON", "OF", "THEN", "ELSE", "DO", "REPEAT", "END_REPEAT"}
+    )
     # After these the rest of the statement can't be a label anymore.
     _NOT_A_LABEL = frozenset(
         {"ASSIGN", "ASSIGN_OP", "IF", "ELSIF", "CASE", "FOR", "WHILE", "UNTIL"}
