@@ -6,7 +6,7 @@ import logging
 import time
 
 import pytest
-from lark import Lark
+from lark import Lark, Token, Tree
 from lark import logger as lark_logger
 
 from s7_lsp.ast_nodes import VarSectionKind
@@ -604,6 +604,181 @@ def test_slice_access_parses(tag, slice_):
     assert doc.diagnostics == []
     slices = [str(t) for t in doc.tree.scan_values(lambda t: t.type == "SLICE_ACCESS")]
     assert slices == [slice_, slice_]
+
+
+def _periphery(node: Tree) -> tuple[str, str, str]:
+    """Kind of the operand before ":P", the tag name it starts with, and the suffix."""
+    assert node.data == "periphery_ref"
+    operand, suffix = node.children
+    assert isinstance(operand, Tree) and isinstance(suffix, Token)
+    return operand.data, str(next(operand.scan_values(lambda _: True))), str(suffix)
+
+
+def test_periphery_write_and_read_keep_name_suffix_and_span():
+    """Direct I/O access to a global tag, on both sides of an assignment."""
+    doc = _parse_statements('"Valve":P := "Start":p;')
+    assert doc.diagnostics == []
+    (assignment,) = doc.tree.find_data("assignment")
+    target, _, value = assignment.children
+    assert _periphery(target) == ("global_ref", '"Valve"', ":P")
+    assert _periphery(value) == ("global_ref", '"Start"', ":p")
+    spans = [doc.source[node.meta.start_pos : node.meta.end_pos] for node in (target, value)]
+    assert spans == ['"Valve":P', '"Start":p']
+
+
+@pytest.mark.parametrize(
+    ("statement", "count"),
+    [
+        ('IF "A":P THEN ; ELSIF "B":P THEN ; END_IF;', 2),
+        ('WHILE "A":P DO ; END_WHILE;', 1),
+        ('REPEAT ; UNTIL "A":P END_REPEAT;', 1),
+        ('CASE "A":P OF 1: ; END_CASE;', 1),
+        ('FOR #i := "A":P TO "B":P BY "C":P DO ; END_FOR;', 3),
+        ('"F"("A":P, in := "B":P);', 2),
+        ('#a["I":P] := 1;', 1),
+        ('"A":P += 1; "B":P ?= 1;', 2),
+        ('"A":P := "B":P := 1;', 2),
+    ],
+)
+def test_periphery_access_wherever_an_operand_may_stand(statement, count):
+    """Catches: ":P" read as the colon of a label outside of a label position."""
+    doc = _parse_statements(statement)
+    assert doc.diagnostics == []
+    assert len(list(doc.tree.find_data("periphery_ref"))) == count
+
+
+@pytest.mark.parametrize("comment", ["// c := d\n", "(* c *)", "/* c */", "(/* c *) d */)"])
+def test_comment_between_periphery_target_and_assignment(comment):
+    """Catches: a comment form the lookahead of PERIPHERY_TARGET doesn't skip. In a
+    CASE the write then became a branch of its own, without any diagnostic."""
+    write = f'"Valve":P {comment} := 1'
+    doc = _parse_statements(f"{write};")
+    assert doc.diagnostics == []
+    assert len(list(doc.tree.find_data("periphery_ref"))) == 1
+    assert _case_branches(f"0: {write};") == [(["0"], write)]
+
+
+@pytest.mark.parametrize(
+    ("operand", "kind"),
+    [
+        ('"Structured_Tag".Component', "member_access"),
+        ('"Inputs"[3]', "array_access"),
+        ('"Inputs".Row[#x].Value', "member_access"),
+    ],
+)
+def test_periphery_follows_the_completed_operand(operand, kind):
+    """Catches: ":P" accepted only right after the quoted name."""
+    doc = _parse_statements(f"{operand}:P := 1; #x := {operand}:P;")
+    assert doc.diagnostics == []
+    nodes = list(doc.tree.find_data("periphery_ref"))
+    assert [_periphery(node)[0] for node in nodes] == [kind, kind]
+    spans = [doc.source[node.meta.start_pos : node.meta.end_pos] for node in nodes]
+    assert spans == [f"{operand}:P"] * 2
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        '"Input":P[0]',
+        '"Input":P()',
+        '"Input":P^',
+        '"Input":P.Component',
+        '"Input":P:P',
+        '"Input":Pump',
+        '"Input":P0',
+        '"Input":P_x',
+        "#x:P",
+        '"Func"():P',
+    ],
+)
+def test_invalid_periphery_access_is_rejected(expression):
+    """ ":P" ends the operand, is a whole word and needs a global tag."""
+    assert _parse_statements(f"#x := {expression};").diagnostics != []
+
+
+def test_periphery_is_no_db_start_value_target():
+    """Catches: an I/O tag accepted in the BEGIN section of a DATA_BLOCK."""
+    source = """\
+DATA_BLOCK "TestDB"
+    STRUCT
+        Valve : Int;
+    END_STRUCT;
+BEGIN
+    {target} := 42;
+END_DATA_BLOCK
+"""
+    assert parse_scl(source.format(target='"Valve"'), _SCL_URI).diagnostics == []
+    assert parse_scl(source.format(target='"Valve":P'), _SCL_URI).diagnostics != []
+
+
+def test_absolute_periphery_address_stays_one_token():
+    doc = _parse_statements("#x := %IW64:P;")
+    assert doc.diagnostics == []
+    (address,) = doc.tree.find_data("abs_address")
+    assert [(t.type, str(t)) for t in address.children] == [("ABS_ADDRESS", "%IW64:P")]
+
+
+def _case_branches(items: str) -> list[tuple[list[str], str]]:
+    """Source text of the labels and of the statements of each branch."""
+    doc = _parse_statements(f"CASE #x OF {items} END_CASE;")
+    assert doc.diagnostics == []
+    branches = []
+    for branch in next(doc.tree.find_data("case_stmt")).children[1:]:
+        assert branch.data == "case_branch"
+        *labels, body = branch.children
+        start = labels[-1].meta.end_pos
+        branches.append(
+            (
+                [doc.source[label.meta.start_pos : label.meta.end_pos] for label in labels],
+                doc.source[start : branch.meta.end_pos].lstrip(": "),
+            )
+        )
+        assert body.data == "stmt_list" and len(body.children) == 1
+    return branches
+
+
+@pytest.mark.parametrize("statement", ["P()", "P[0] := 2", "P.Field := 2", "P", "p := 2"])
+def test_quoted_case_label_before_p_keeps_its_branch(statement):
+    """Catches: the colon of a label and the "P" after it being read as ":P",
+    which moved the statement into the branch before."""
+    first = [(['"Ready"'], statement)]
+    assert _case_branches(f'"Ready":{statement};') == first
+    if statement != "p := 2":
+        assert _case_branches(f'0: #x := 0; "Ready":{statement};') == [(["0"], "#x := 0"), *first]
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "IF #a THEN ; END_IF",
+        "FOR #i := 0 TO 1 DO ; END_FOR",
+        "WHILE #a DO ; END_WHILE",
+        "REPEAT ; UNTIL #a END_REPEAT",
+    ],
+)
+def test_quoted_case_label_before_p_after_a_block_without_semicolon(statement):
+    """Catches: an END keyword after which no label is expected. The ";" after it
+    is optional."""
+    branches = _case_branches(f'0: {statement} "Ready":P();')
+    assert branches == [(["0"], statement), (['"Ready"'], "P()")]
+
+
+@pytest.mark.parametrize("labels", [["1", '"Ready"'], ['"Low".."High"']])
+def test_last_label_of_a_list_before_p_is_a_label(labels):
+    items = f"0: #x := 0; {', '.join(labels)}:P := 2;"
+    assert _case_branches(items) == [(["0"], "#x := 0"), (labels, "P := 2")]
+
+
+def test_periphery_write_in_case_branch():
+    """After the first label this can only be a write, or a write is the reading
+    chosen for it. A space after the colon makes it a label."""
+    assert _case_branches('0: "Valve":P := #x;') == [(["0"], '"Valve":P := #x')]
+    assert _case_branches('0: "Valve":P (* a.b *) := #x;') == [(["0"], '"Valve":P (* a.b *) := #x')]
+    assert _case_branches('0: ; "Valve": P := #x;')[1] == (['"Valve"'], "P := #x")
+    doc = _parse_statements('CASE #x OF 0: #x := 0; "Valve":P := #x; END_CASE;')
+    (branch,) = doc.tree.find_data("case_branch")
+    assert [child.data for child in branch.children[-1].children] == ["assignment"] * 2
+    assert _periphery(branch.children[-1].children[1].children[0])[1] == '"Valve"'
 
 
 def test_db_address_is_not_read_as_slice():
