@@ -310,15 +310,31 @@ network_block: "NETWORK"i stmt_list "END_NETWORK"i
            | "-" unary_expr             -> unary_neg
            | "+" unary_expr             -> unary_pos
            | postfix_expr
+           | periphery_ref
 
 // Member access, array index, function calls, and dereferencing a reference.
 // They combine in any order, e.g. "#ref^.field" or "#ref^[1]". Whether "^" follows
 // a reference depends on the operand's type, so that is not checked here.
-?postfix_expr: atom
-             | postfix_expr "." member       -> member_access
-             | postfix_expr "[" expr_list "]" -> array_access
-             | postfix_expr "(" arg_list ")" -> func_call
-             | postfix_expr "^"              -> dereference
+?postfix_expr: global_operand
+             | other_operand
+
+// A global tag with any members and array indexes after it, e.g. "Tag".a[1].
+// Only this can take ":P", so it is kept apart from all other operands.
+?global_operand: QUOTED_IDENT                       -> global_ref
+               | global_operand "." member          -> member_access
+               | global_operand "[" expr_list "]"   -> array_access
+
+?other_operand: atom
+              | other_operand "." member            -> member_access
+              | other_operand "[" expr_list "]"     -> array_access
+              | postfix_expr "(" arg_list ")"       -> func_call
+              | postfix_expr "^"                    -> dereference
+
+// Direct I/O (periphery) access, e.g. "Start":P or "Tag".Component:P. ":P" ends
+// the operand, so nothing can be selected from it or called on it.
+// _LabelColons in scl_parser.py decides when ":P" after a name in a CASE is a
+// label and a statement that starts with P instead.
+periphery_ref: global_operand (PERIPHERY | PERIPHERY_TARGET)
 
 // SLICE_ACCESS covers a part of a wider tag, e.g. "myWord.%X0".
 // HASH_IDENT / "#" QUOTED_IDENT cover member access like ".#Delete" and
@@ -340,7 +356,7 @@ param_name: VAR_NAME | QUOTED_IDENT
 
 // ─── Atoms ───────────────────────────────────────────────────
 
-?atom: variable_ref
+?atom: unquoted_ref
      | ABS_ADDRESS           -> abs_address
      | literal
      | "(" expr ")"          -> paren_expr
@@ -349,14 +365,12 @@ param_name: VAR_NAME | QUOTED_IDENT
 
 // Variable reference: #local, #"quoted local" (needed when the name isn't a
 // valid bare identifier, e.g. starts with a digit), "GlobalDB", plain ident
-?variable_ref: HASH_IDENT    -> local_var
-             | "#" QUOTED_IDENT -> local_var_quoted
+?variable_ref: unquoted_ref
              | QUOTED_IDENT   -> global_ref
-             | QUOTED_IDENT PERIPHERY -> global_periphery_ref
-             | VAR_NAME       -> ident_ref
 
-// Direct I/O (periphery) access to a global tag, e.g. "Start":P
-PERIPHERY: /:P(?!\w)/i
+?unquoted_ref: HASH_IDENT    -> local_var
+             | "#" QUOTED_IDENT -> local_var_quoted
+             | VAR_NAME       -> ident_ref
 
 // Name used in declarations (block name, type name)
 ?name_ref: QUOTED_IDENT      -> quoted_name
@@ -470,6 +484,11 @@ SLICE_ACCESS: /%[XBWD]\d+\b/i
 // A bit needs a bit number from 0 to 7, wider accesses must not have one.
 ABS_ADDRESS: /%(?:[IQMEA](?:X?\d+\.[0-7]|[BWD]\d+(?!\.\d))(?::P)?|DB\d+(?:\.DB(?:X\d+\.[0-7]|[BWD]\d+(?!\.\d))|(?!\.DB[XBWD]\d))|[TCZ]\d+)\b/i
 DB_ADDRESS: /%DB(?:X\d+\.[0-7]|[BWD]\d+(?!\.\d))\b/i
+
+// ":P" after a symbolic tag, e.g. "Start":P. PERIPHERY_TARGET is the same text
+// with an assignment after it (spaces and comments may stand in between).
+PERIPHERY: /:P(?!\w)/i
+PERIPHERY_TARGET.1: /:P(?!\w)(?=(?:\s|\/\/[^\n]*\n|\(\*(?:[^*]|\*(?!\)))*\*\)|\/\*(?:[^*]|\*(?!\/))*\*\/)*(?::=|[-+*\/?]=))/i
 
 // Date: D#2024-01-15, DATE#2024-01-15
 DATE_LITERAL.3: /(?:LDATE#|LD#|DATE#|D#)\d{4}-\d{2}-\d{2}/i

@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 from lark import Lark, Token, Transformer, Tree, UnexpectedCharacters, UnexpectedToken
 from lark.exceptions import UnexpectedInput
+from lark.lark import PostLex
 
 from s7_lsp.ast_nodes import (
     BlockDeclaration,
@@ -82,6 +84,71 @@ class _CaseBranches(Transformer):
         return Tree("case_stmt", result)
 
 
+class _LabelColons(PostLex):
+    """Splits ":P" into a label colon and the name P where it isn't periphery access.
+
+    In a CASE, ``"Ready":P();`` is the label "Ready" and a call of P, while
+    ``"Valve":P := 1;`` writes to an output. The lexer sees ":P" in both. It is
+    a label colon when
+
+    - the grammar needs a label: in the first one after OF, and after a "," or
+      ".." in a list of labels
+    - it ends the first operand of a statement and no assignment follows,
+      because a read alone is not a statement.
+
+    What is left is really ambiguous: ``"Valve":P := 1;`` after the first branch
+    can be a label or a write. It is read as a write, as everywhere else. A space
+    after the colon makes it a label.
+    """
+
+    always_accept = ()
+
+    # After these a statement or a CASE label may start.
+    _BOUNDARIES = frozenset({"SEMICOLON", "COLON", "OF", "THEN", "ELSE", "DO", "REPEAT"})
+    # After these the rest of the statement can't be a label anymore.
+    _NOT_A_LABEL = frozenset(
+        {"ASSIGN", "ASSIGN_OP", "IF", "ELSIF", "CASE", "FOR", "WHILE", "UNTIL"}
+    )
+
+    def process(self, stream: Iterator[Token]) -> Iterator[Token]:
+        maybe_label = True
+        needs_label = False
+        depth = 0
+        for token in stream:
+            kind = token.type
+            if kind in ("PERIPHERY", "PERIPHERY_TARGET"):
+                is_label = maybe_label and depth == 0
+                if is_label and (needs_label or kind == "PERIPHERY"):
+                    yield from _split_label_colon(token)
+                    needs_label = False
+                else:
+                    yield Token.new_borrow_pos("PERIPHERY", token.value, token)
+                continue
+            if kind in self._BOUNDARIES:
+                maybe_label, needs_label, depth = True, kind == "OF", 0
+            elif kind in self._NOT_A_LABEL:
+                maybe_label = False
+            elif kind in ("LPAR", "LSQB"):
+                depth += 1
+            elif kind in ("RPAR", "RSQB"):
+                depth -= 1
+            elif depth == 0 and token.value in (",", ".."):
+                needs_label = True
+            yield token
+
+
+def _split_label_colon(token: Token) -> tuple[Token, Token]:
+    """Turn a ":P" token into ":" and the name P, each with its own position."""
+    line, column, start = token.line, token.column, token.start_pos
+    assert line is not None and column is not None and start is not None
+    return (
+        Token("COLON", ":", start, line, column, line, column + 1, start + 1),
+        Token(
+            "VAR_NAME", token.value[1:], start + 1, line, column + 1, line, column + 2, start + 2
+        ),
+    )
+
+
 def _get_parser() -> Lark:
     """Lazily compile and cache the lark parser."""
     global _parser
@@ -92,6 +159,7 @@ def _get_parser() -> Lark:
             parser="lalr",
             start="start",
             transformer=_CaseBranches(),
+            postlex=_LabelColons(),
             propagate_positions=True,  # Attach line/col to every Tree node
             maybe_placeholders=False,
         )
